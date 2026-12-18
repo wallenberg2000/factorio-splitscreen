@@ -115,6 +115,25 @@ tag_kwin_window() {
     echo "[gaming-mode $(date +%T)] KWin window not found; the screen may stay on loading."
 }
 
+# PartyDeck checks GitHub for its own updates on every start and ignores every controller
+# until that finishes; on slow Wi-Fi the join screen then looks frozen. We update PartyDeck
+# ourselves (update.sh), so turn its check off. Other settings in the file are kept.
+PD_SETTINGS="${PARTYDECK_DATA_DIR:-$HOME/.local/share/partydeck}/settings.json"
+mkdir -p "$(dirname "$PD_SETTINGS")"
+python3 - "$PD_SETTINGS" <<'EOF' || echo "[gaming-mode $(date +%T)] Could not turn off PartyDeck's update check." >> "$LOG"
+import json, os, sys
+p = sys.argv[1]
+d = {}
+if os.path.exists(p):
+    try:
+        d = json.load(open(p))
+    except Exception:
+        d = {}
+if d.get("check_for_updates") is not False:
+    d["check_for_updates"] = False
+    json.dump(d, open(p, "w"), indent=2)
+EOF
+
 cd "$PARTYDECK_DIR"
 while true; do
     rm -f "$COUCH_STATE_DIR/rejoin-requested"
