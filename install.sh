@@ -112,8 +112,10 @@ if command -v python3 >/dev/null 2>&1; then
         echo "Steam is running: close Steam and run install.sh again to add the Steam shortcuts automatically."
     else
         SC="$COUCH_HOME/current/launcher/steam-shortcut.py"
-        python3 "$SC" "$COUCH_HOME/current/launcher/gaming-mode.sh" --name "Factorio Split-Screen" \
+        # Factorio's own tile starts split screen now; the old plain shortcut is not needed.
+        python3 "$SC" --remove "Factorio Split-Screen" \
             && python3 "$SC" "$COUCH_HOME/current/launcher/gaming-mode.sh" --name "Factorio Split-Screen (New World)" --options "--new" \
+            && python3 "$SC" --factorio-launch-options "$COUCH_HOME/start.sh %command%" \
             && STEAM_DONE=yes
     fi
 fi
@@ -121,8 +123,8 @@ fi
 echo ""
 echo "=== Install complete! ==="
 if [[ "$STEAM_DONE" == yes ]]; then
-    echo "Steam shortcuts 'Factorio Split-Screen' and '(New World)' added, Steam Input off."
-    echo "Go to Gaming Mode, connect 2-3 controllers and start one. Updates install themselves at launch."
+    echo "Done. Start Factorio from its normal Steam tile: 1 controller plays normal Factorio,"
+    echo "2-3 controllers open split screen. Updates install themselves at launch."
     exit 0
 fi
 echo "Next (one-time) steps in Desktop Mode:"

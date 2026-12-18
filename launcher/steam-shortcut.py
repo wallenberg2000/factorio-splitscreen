@@ -4,6 +4,8 @@ so nobody has to do it by hand in Desktop Mode.
 
 Steam must NOT be running (it rewrites both files when it exits). Usage:
     steam-shortcut.py <path to gaming-mode.sh> [--name "Factorio Split-Screen"] [--options "--new"]
+    steam-shortcut.py --remove "<shortcut name>"
+    steam-shortcut.py --factorio-launch-options "<COUCH_HOME>/start.sh %command%"
 
 - shortcuts.vdf (binary VDF): adds the shortcut if no shortcut with that name exists.
 - localconfig.vdf (text VDF): apps/<shortcut id>/UseSteamControllerConfig = "0"
@@ -154,11 +156,60 @@ def disable_steam_input(path, sid):
     print("[steam] Steam Input turned off for the shortcut.")
 
 
+def remove_shortcut(path, name):
+    """Remove shortcuts with this name; Steam numbers the entries 0, 1, 2, ..."""
+    if not path.exists():
+        return
+    root, _ = parse_bvdf(path.read_bytes(), 0)
+    old = list(root.get("shortcuts", {}).values())
+    keep = [e for e in old if e.get("AppName", e.get("appname", "")) != name]
+    if len(keep) == len(old):
+        return
+    root["shortcuts"] = {str(i): e for i, e in enumerate(keep)}
+    shutil.copy2(path, path.with_name(path.name + ".bak-factorio-splitscreen"))
+    path.write_bytes(dump_bvdf(root))
+    print(f"[steam] Removed shortcut '{name}'.")
+
+
+def set_launch_options(path, appid, value):
+    """Set a Steam game's launch options (UserLocalConfigStore/Software/Valve/Steam/apps/<id>)."""
+    lines = path.read_text(encoding="utf-8").split("\n")
+    t5 = "\t" * 5
+    hits = [i for i, l in enumerate(lines) if l == f'{t5}"{appid}"' and i + 1 < len(lines) and lines[i + 1] == t5 + "{"]
+    if len(hits) != 1:
+        print(f"[steam] Could not find app {appid} in {path.name} ({len(hits)} matches); launch options not set.")
+        return False
+    start = hits[0] + 2
+    j = start
+    while lines[j] != t5 + "}":
+        if lines[j].startswith(t5 + '\t"LaunchOptions"'):
+            del lines[j]
+            continue
+        j += 1
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    lines.insert(start, f'{t5}\t"LaunchOptions"\t\t"{escaped}"')
+    path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"[steam] Launch options of app {appid} set to: {value}")
+    return True
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         print(__doc__)
         return 2
+    if args[0] == "--remove":
+        for user in [p for p in (STEAM / "userdata").glob("*") if p.name.isdigit() and p.name != "0"]:
+            remove_shortcut(user / "config" / "shortcuts.vdf", args[1])
+        return 0
+    if args[0] == "--factorio-launch-options":
+        ok = True
+        for user in [p for p in (STEAM / "userdata").glob("*") if p.name.isdigit() and p.name != "0"]:
+            lc = user / "config" / "localconfig.vdf"
+            if lc.exists():
+                shutil.copy2(lc, lc.with_name(lc.name + ".bak-factorio-splitscreen"))
+                ok = set_launch_options(lc, 427520, args[1]) and ok
+        return 0 if ok else 1
     exe_path = os.path.abspath(args[0])
     name = "Factorio Split-Screen"
     if "--name" in args:

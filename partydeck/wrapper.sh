@@ -77,6 +77,8 @@ if (( PLAYER_IDX == 1 )); then
     # Player 1 starts first (PartyDeck pauses between starts): clear markers left
     # behind by a crashed earlier session.
     rm -f "$COUCH_STATE_DIR"/alive-p*
+    # The session watcher compares this with the number of plugged-in controllers.
+    printf '%s\n' "$INSTANCE_COUNT" > "$COUCH_STATE_DIR/session-players"
 fi
 touch "$ALIVE_FILE"
 
@@ -126,9 +128,11 @@ while true; do
     HOST_LOG="$COUCH_PLAYERS_DIR/p${CURRENT_HOST}/data/factorio-current.log"
     HANDOVER_SIG="$HOST_OUT/couch-handover-ready.txt"
     QUIT_SIG="$HOST_OUT/couch-quit-ready.txt"
+    REJOIN_SIG="$HOST_OUT/couch-rejoin-ready.txt"
 
     if (( PLAYER_IDX == CURRENT_HOST )); then
-        rm -f "$HANDOVER_SIG" "$QUIT_SIG" "$HOST_LOG"
+        rm -f "$HANDOVER_SIG" "$QUIT_SIG" "$REJOIN_SIG" "$HOST_LOG"
+        printf '%s\n' "$PLAYER_IDX" > "$COUCH_STATE_DIR/host-player"
         if (( IS_HANDOVER == 1 )); then
             SAVE_FILE="$(resolve_save handover "$OLD_HOST" "$HANDOVER_SIG_MTIME")"
         else
@@ -143,7 +147,8 @@ while true; do
         "$FACTORIO_BIN" \
             --config "$CFG_FILE" \
             --host "$SAVE_FILE" \
-            --server-settings "$SERVER_SETTINGS" &
+            --server-settings "$SERVER_SETTINGS" \
+            --enable-lua-udp "$COUCH_UDP_PORT" &
         GAME_PID=$!
     else
         wait_for_host_log "$HOST_LOG" || true
@@ -157,6 +162,21 @@ while true; do
     # Supervise this Factorio process for clean Save & Quit or Host Handover signals
     HANDOVER_TRIGGERED=0
     while kill -0 "$GAME_PID" 2>/dev/null; do
+        if [[ -f "$REJOIN_SIG" ]]; then
+            # New controller: the world is saved; everyone closes and the launcher
+            # reopens the join screen (see launcher/gaming-mode.sh).
+            echo "[partydeck-wrapper] Rejoin signal seen; closing Player $PLAYER_IDX."
+            touch "$COUCH_STATE_DIR/rejoin-requested"
+            sleep 0.5
+            kill "$GAME_PID" 2>/dev/null || true
+            wait "$GAME_PID" 2>/dev/null || true
+            GAME_PID=""
+            if (( PLAYER_IDX == CURRENT_HOST )); then
+                sync_host_saves_to_canonical "$CURRENT_HOST"
+            fi
+            exit 0
+        fi
+
         if [[ -f "$QUIT_SIG" ]]; then
             echo "[partydeck-wrapper] Save & Quit signal seen; closing Player $PLAYER_IDX cleanly."
             sleep 0.5

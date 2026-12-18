@@ -283,8 +283,24 @@ script.on_event(defines.events.on_gui_click, function(event)
   end
 end)
 
+-- A new controller was plugged in during a split-screen session: the launcher's
+-- watcher sends "couch-rejoin" by UDP to the host (started with --enable-lua-udp).
+-- Save, then every client closes and the join screen opens again with one more player.
+script.on_event(defines.events.on_udp_packet_received, function(event)
+  if event.payload == "couch-rejoin" then
+    ensure_storage()
+    if not storage.pending_signal then
+      trigger_save_and_signal("couch-rejoin", "couch-rejoin-ready.txt", "couch-coop.msg-rejoin-saving", 1)
+    end
+  end
+end)
+
 script.on_event(defines.events.on_tick, function(event)
   ensure_storage()
+  -- Only the host is started with --enable-lua-udp; elsewhere this does nothing.
+  if event.tick % 15 == 0 then
+    pcall(helpers.recv_udp)
+  end
   if next(storage.pending_starter) then
     for player_index, due in pairs(storage.pending_starter) do
       if event.tick >= due then

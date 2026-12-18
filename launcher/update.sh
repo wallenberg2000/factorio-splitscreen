@@ -16,6 +16,21 @@ CHANNEL_FILE="$COUCH_HOME/channel"
 
 mkdir -p "$RELEASES_DIR" "$PARTYDECK_DIR"
 
+# Fixed entry point for Factorio's own Steam tile (launch options: "<this>/start.sh %command%").
+# It lives outside releases/ so it never changes with an update, and starts normal Factorio
+# when the current release has no entry script.
+START_SH="$COUCH_HOME/start.sh"
+if [[ ! -x "$START_SH" ]] || ! grep -q "factorio-entry.sh" "$START_SH" 2>/dev/null; then
+    cat > "$START_SH" <<'EOS'
+#!/usr/bin/env bash
+# Factorio's Steam launch options run this: <path>/start.sh %command%
+E="$(dirname "$(readlink -f "$0")")/current/launcher/factorio-entry.sh"
+[[ -x "$E" ]] && exec "$E" "$@"
+exec "$@"
+EOS
+    chmod +x "$START_SH"
+fi
+
 CHANNEL="release"
 if [[ -f "$CHANNEL_FILE" ]]; then
     CHANNEL="$(tr -d '[:space:]' < "$CHANNEL_FILE")"

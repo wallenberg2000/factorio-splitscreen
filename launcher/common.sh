@@ -195,3 +195,22 @@ ensure_player_env() {
 EOF
     fi
 }
+
+# Number of real game controllers plugged in. Steam's own virtual pads (vendor 28de:
+# Steam Input and the Deck's built-in controls) are not counted, the same rule PartyDeck
+# uses (pad_filter_type NoSteamInput). Prints 0 when nothing can be read.
+COUCH_UDP_PORT="${COUCH_UDP_PORT:-34300}"
+count_pads() {
+    local n=0 ev name vendor props
+    # Test hook: tests/session_watch_test.sh fakes the controller count.
+    if [[ -n "${COUCH_FAKE_PADS_FILE:-}" ]]; then cat "$COUCH_FAKE_PADS_FILE"; return 0; fi
+    for ev in /sys/class/input/event*; do
+        [[ -e "$ev" ]] || continue
+        name="$(basename "$ev")"
+        vendor="$(cat "$ev/device/id/vendor" 2>/dev/null || echo 0000)"
+        [[ "$vendor" == "28de" ]] && continue
+        props="$(udevadm info -q property -n "/dev/input/$name" 2>/dev/null || true)"
+        [[ "$props" == *"ID_INPUT_JOYSTICK=1"* ]] && n=$(( n + 1 ))
+    done
+    printf '%s\n' "$n"
+}

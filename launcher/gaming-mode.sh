@@ -5,7 +5,8 @@
 # Flow:
 #   1. Pull latest release if online (3s timeout, silent offline fallback via update.sh).
 #   2. Sync bundled couch-coop mod and PartyDeck Factorio handler.
-#   3. Start PartyDeck in Gaming Mode (seamless borderless gamescope + KWin tiling).
+#   3. Start PartyDeck in Gaming Mode (seamless borderless gamescope + KWin tiling);
+#      reopen its join screen when a controller is added mid-game.
 
 set -euo pipefail
 
@@ -68,14 +69,37 @@ with open(p, "w", encoding="utf-8") as f:
 PY
 fi
 
-# 4. Launch PartyDeck. GamingModeLauncher.sh runs ./partydeck --kwin --fullscreen, so it
-#    must start from inside the PartyDeck folder.
+# 4. Launch PartyDeck straight at the join screen for our handler (everyone presses A,
+#    then Start). partydeck --kwin starts a KWin session and returns at once, so we find
+#    that session and wait for it. session-watch.sh closes it when everyone has quit, or
+#    when a controller was added mid-game (then we open the join screen again).
 PARTYDECK_DIR="$COUCH_HOME/partydeck"
-if [[ -x "$PARTYDECK_DIR/GamingModeLauncher.sh" ]]; then
-    cd "$PARTYDECK_DIR"
-    exec ./GamingModeLauncher.sh
-else
+LOG="$COUCH_STATE_DIR/launch.log"
+if [[ ! -x "$PARTYDECK_DIR/partydeck" ]]; then
     echo "ERROR: PartyDeck not found in $PARTYDECK_DIR/." >&2
-    echo "Start the shortcut once while online, or run install.sh again in Desktop Mode." >&2
+    echo "Start the shortcut once while online, or run install.sh again." >&2
     exit 1
 fi
+cd "$PARTYDECK_DIR"
+while true; do
+    rm -f "$COUCH_STATE_DIR/rejoin-requested"
+    ./partydeck --kwin --fullscreen --handler factorio-splitscreen >> log.txt 2>&1 || true
+    KWIN_PID=""
+    for _ in $(seq 1 20); do
+        KWIN_PID="$(pgrep -n -f -- "kwin_wayland --xwayland .*--exit-with-session" || true)"
+        [[ -n "$KWIN_PID" ]] && break
+        sleep 0.5
+    done
+    if [[ -z "$KWIN_PID" ]]; then
+        echo "[gaming-mode $(date +%T)] PartyDeck session not found; see $PARTYDECK_DIR/log.txt" >> "$LOG"
+        exit 1
+    fi
+    "$ROOT_DIR/launcher/session-watch.sh" "$KWIN_PID" || true
+    while kill -0 "$KWIN_PID" 2>/dev/null; do sleep 1; done
+    if [[ -f "$COUCH_STATE_DIR/rejoin-requested" ]]; then
+        echo "[gaming-mode $(date +%T)] Reopening the join screen for the new controller." >> "$LOG"
+        sleep 1
+        continue
+    fi
+    break
+done
