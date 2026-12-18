@@ -126,6 +126,7 @@ tag_kwin_window() {
 # Other settings in the file are kept.
 PD_SETTINGS="${PARTYDECK_DATA_DIR:-$HOME/.local/share/partydeck}/settings.json"
 mkdir -p "$(dirname "$PD_SETTINGS")"
+apply_pd_settings() {
 python3 - "$PD_SETTINGS" <<'EOF' || echo "[gaming-mode $(date +%T)] Could not write PartyDeck's settings." >> "$LOG"
 import json, os, sys
 p = sys.argv[1]
@@ -144,16 +145,22 @@ if any(d.get(k) != v for k, v in want.items()):
     d.update(want)
     json.dump(d, open(p, "w"), indent=2)
 EOF
+}
 
 # Gaming Mode sets SDL_ENABLE_STEAM_SCREEN_KEYBOARD, so SDL (in gamescope and Factorio)
 # runs `steam steam://open/keyboard` whenever text input starts. Inside PartyDeck each
 # player has their own home folder, so that starts a fresh Steam install ("Checking for
 # available updates" over the game). Turn it off for the split-screen session.
 unset SDL_ENABLE_STEAM_SCREEN_KEYBOARD
+# Gaming Mode also tells SDL to ignore every real controller (Xbox, DualSense, 8BitDo...),
+# so games only see Steam's virtual pads. PartyDeck hands each player their real
+# controller instead, so that list would leave Factorio with no controller at all.
+unset SDL_GAMECONTROLLER_IGNORE_DEVICES
 
 cd "$PARTYDECK_DIR"
 while true; do
     rm -f "$COUCH_STATE_DIR/rejoin-requested"
+    apply_pd_settings
     # A crashed or failed start can leave tmp/game-N mounted with old contents; clear them.
     for m in "${PD_SETTINGS%/*}"/tmp/game-*; do
         if [[ -d "$m" ]] && grep -qF " $m " /proc/mounts; then

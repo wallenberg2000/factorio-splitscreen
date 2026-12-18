@@ -22,6 +22,11 @@ GAME_DIR="${6:-}"
 
 PLAYER_IDX=$(( INSTANCE_NUM + 1 ))
 
+# Steam's Gaming Mode makes SDL ignore real controllers and open Steam's on-screen keyboard
+# (which starts a fresh Steam in this player's home folder). PartyDeck gives this player
+# their real controller, so drop both (gaming-mode.sh does this too).
+unset SDL_GAMECONTROLLER_IGNORE_DEVICES SDL_ENABLE_STEAM_SCREEN_KEYBOARD
+
 # Inside PartyDeck's bubblewrap, $HOME is rewritten to the profile's home dir.
 # Locate the real ~/factorio-splitscreen folder cleanly.
 REAL_USER="${USER:-$(id -un)}"
