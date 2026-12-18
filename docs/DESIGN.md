@@ -171,11 +171,46 @@ Deck: 4 Zen 2 cores (8 threads), 16 GB shared between CPU and GPU. Split screen 
 | RAM (to measure, #6) | 2 clients with low graphics settings | 3 clients: the tightest limit; low-VRAM mode and lower sprite quality are probably required |
 | FPS | cap each window, e.g. at 30 with gamescope `-r 30` | cap at 30 |
 | Input isolation | PartyDeck bubblewrap, one external pad per instance | same, three pads |
-| Docked 1920x1080 | 960x1080 side by side, or 1920x540 top and bottom (#5 decides) | 3 columns of 640x1080, or 2x2 at 960x540 with one free quadrant (#5 decides) |
+| Docked 1920x1080 | **Default:** 1920x540 top/bottom at 100% UI scale (optional: 960x1080 side by side at 75% UI scale) | **Default:** PartyDeck's 1+2 split — player 1 on top at 1920x540 (100% UI scale), players 2 & 3 on the bottom at 960x540 each (75% UI scale) |
 | Handheld 1280x800 | not supported (user decision); 640x800 would be cramped | not supported; about 427x800 each |
 
 Factorio's simulation speed (UPS) is set by the slowest client. All clients are on the same CPU, so if the Deck
 cannot keep up, the game slows down for everyone together; no one falls behind alone.
+
+### Screen layouts on a 1080p TV (measured on Factorio 2.1.25, controller mode)
+
+Tested windowed with `--config` pointing at `.testenv/` and `input-method=game-controller`, checking HUD,
+entity tooltips, Character/Crafting GUI, and Remote view / Map across all candidate sizes:
+
+- **Minimum window size:** Factorio 2.1.25 accepts `1920x540`, `960x1080`, `960x540`, and `640x1080` without
+  clamping (even a `500x400` probe is accepted).
+- **Controller-mode HUD:** In `game-controller` mode there is no wide bottom keyboard quickbar — only the compact
+  weapon/armor block at bottom-left and the radial quick panel (`LT + ...`). The real width constraint is the
+  Character/Crafting screen (`~1245 px` wide at 100% UI scale) and the right sidebar (research prompt, minimap,
+  entity tooltip, `~260 px` wide at 100% scale).
+- **PartyDeck's built-in tiling:** Both `res/splitscreen_kwin.js` (horizontal) and `res/splitscreen_kwin_vertical.js`
+  (vertical) tile 3 instances the same way: **player 1 gets the full top half (`1920x540`) and players 2 & 3 get the
+  two bottom quadrants (`960x540` each)**. There is no wasted fourth quadrant and no custom KWin script needed.
+
+| Window | UI scale that fits | Main GUI (Character/Crafting) | Map / HUD / Tooltips | Verdict |
+|---|---|---|---|---|
+| `1920x540` | **100%** | Fits completely with margins | Right sidebar is ~14% of width; tall entity tooltips scroll inside sidebar (fit without scroll at 75%) | **2p default** & **3p player 1** — full native 1080p readability from the couch |
+| `960x1080` | **75%** (100% clips right Character panel) | Fits cleanly at 75% | Entity tooltips fit without scrolling; taller viewport | Viable **2p optional** vertical split (`splitscreen_kwin_vertical.js`) |
+| `960x540` | **75%** (100% clips right Character panel) | Fits cleanly at 75% | 16:9 aspect ratio; Remote view, minimap and entity tooltip all fit cleanly | **3p players 2 & 3** (PartyDeck bottom quadrants) |
+| `640x1080` | **50%** (100% cuts Crafting in half; HUD sidebar eats ~40% width) | Only fits at 50% scale | Text and icons are half size — unreadable from a couch; not in PartyDeck's KWin scripts | **Rejected** |
+
+- **2 players default:** **Top/bottom `1920x540` at 100% UI scale** (PartyDeck default `splitscreen_kwin.js`).
+  Players keep native 1080p text size from the couch. Side-by-side `960x1080` at 75% UI scale stays a clean option.
+- **3 players default:** **PartyDeck's native 1+2 layout** — player 1 (host) at `1920x540` (100% UI scale) on top,
+  players 2 and 3 at `960x540` (75% UI scale) on the bottom. Uses 100% of the TV with zero PartyDeck changes, and
+  avoids both the unreadable 50% scale of `640x1080` columns and the wasted quadrant of a 2x2 grid.
+
+Screenshots (all captured in Factorio 2.1.25 controller mode):
+
+- `1920x540` at 100% — [HUD & tooltip](images/layout-1920x540-100pct-hud.png), [Character/Crafting](images/layout-1920x540-100pct-inv.png)
+- `960x1080` at 75% — [Character/Crafting](images/layout-960x1080-75pct-inv.png)
+- `960x540` at 75% — [Character/Crafting](images/layout-960x540-75pct-inv.png), [Remote view / Map](images/layout-960x540-75pct-map.png)
+- `640x1080` at 50% (rejected) — [Character/Crafting](images/layout-640x1080-50pct-inv.png)
 
 ## Pieces
 
@@ -264,7 +299,6 @@ once by hand and updated through the game's own built-in updater.
   (#1, #8)
 - Does `game.auto_save` exist in 2.x and can the launcher tell when the handover save is finished? How long does the
   handover reload take? (#10)
-- Which layout is playable for 2 and 3 players on a 1080p TV? (#5)
 - RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save. (#6)
 - Can the Steam copy's binary run 2-3 times outside Steam? If yes, Steam handles Factorio updates. (#1, #11)
 - Public repo or a read-only token on the Deck? (#11)
