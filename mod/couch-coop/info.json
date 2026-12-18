@@ -1,0 +1,9 @@
+{
+  "name": "couch-coop",
+  "version": "0.1.0",
+  "title": "Couch Co-op",
+  "author": "factorio-splitscreen",
+  "factorio_version": "2.1",
+  "dependencies": ["base >= 2.1.0"],
+  "description": "Companion mod for split-screen couch co-op: spawn together, shared starting items, jump to teammate, optional teammate camera, and host handover / clean save-and-quit."
+}
