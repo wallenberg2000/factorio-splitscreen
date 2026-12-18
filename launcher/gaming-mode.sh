@@ -156,6 +156,20 @@ unset SDL_ENABLE_STEAM_SCREEN_KEYBOARD
 # so games only see Steam's virtual pads. PartyDeck hands each player their real
 # controller instead, so that list would leave Factorio with no controller at all.
 unset SDL_GAMECONTROLLER_IGNORE_DEVICES
+# SDL also opens Steam's keyboard whenever SteamDeck=1 is set. Each such Steam downloads a
+# full Steam client (about 5 GB) into the player's home folder, which filled the Deck.
+unset SteamDeck
+# And in case anything else still tries: a stand-in xdg-open that drops steam:// links
+# (the real Steam keeps running and still handles its own overlay and keyboard).
+SHIM_DIR="$COUCH_STATE_DIR/shims"
+mkdir -p "$SHIM_DIR"
+cat > "$SHIM_DIR/xdg-open" <<'SHIM'
+#!/usr/bin/env bash
+case "${1:-}" in steam://*) exit 0 ;; esac
+exec /usr/bin/xdg-open "$@"
+SHIM
+chmod +x "$SHIM_DIR/xdg-open"
+export PATH="$SHIM_DIR:$PATH"
 
 cd "$PARTYDECK_DIR"
 while true; do
@@ -165,6 +179,16 @@ while true; do
     for m in "${PD_SETTINGS%/*}"/tmp/game-*; do
         if [[ -d "$m" ]] && grep -qF " $m " /proc/mounts; then
             fusermount -u "$m" 2>/dev/null || fusermount -uz "$m" 2>/dev/null || true
+        fi
+    done
+    # Remove any Steam client a player window downloaded into its own home folder
+    # (several GB each); the real Steam lives in ~/.local/share/Steam and is not touched.
+    for s in "${PD_SETTINGS%/*}"/profiles/*/home/.local/share/Steam \
+             "${PD_SETTINGS%/*}"/profiles/.*/home/.local/share/Steam; do
+        case "$s" in */profiles/./*|*/profiles/../*) continue ;; esac
+        if [[ -d "$s" && ! -L "$s" ]]; then
+            rm -rf -- "$s"
+            echo "[gaming-mode $(date +%T)] Removed a stray Steam copy: $s" >> "$LOG"
         fi
     done
     ./partydeck --kwin --fullscreen --handler factorio-splitscreen >> log.txt 2>&1 || true
