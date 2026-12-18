@@ -2,3 +2,6 @@
 .testenv/
 .worktrees/
 *.log
+
+# personal Factorio backups (never commit)
+backups/
