@@ -52,6 +52,11 @@ mkdir -p "$PARTYDECK_HANDLERS_DIR"
 cp "$ROOT_DIR/partydeck/handler.json" "$PARTYDECK_HANDLERS_DIR/handler.json"
 cp "$ROOT_DIR/partydeck/wrapper.sh" "$PARTYDECK_HANDLERS_DIR/wrapper.sh"
 chmod +x "$PARTYDECK_HANDLERS_DIR/wrapper.sh"
+# PartyDeck runs each player from tmp/game-N: the Steam game folder with the handler's
+# overlay/ folder layered on top. exec is looked up there, so the wrapper must be in overlay/.
+mkdir -p "$PARTYDECK_HANDLERS_DIR/overlay"
+cp "$ROOT_DIR/partydeck/wrapper.sh" "$PARTYDECK_HANDLERS_DIR/overlay/wrapper.sh"
+chmod +x "$PARTYDECK_HANDLERS_DIR/overlay/wrapper.sh"
 
 # Point handler's path_gameroot to $PARTYDECK_HANDLERS_DIR (which contains wrapper.sh),
 # because PartyDeck resolves exec as gamedir.join(exec). wrapper.sh discovers Factorio
@@ -137,6 +142,12 @@ EOF
 cd "$PARTYDECK_DIR"
 while true; do
     rm -f "$COUCH_STATE_DIR/rejoin-requested"
+    # A crashed or failed start can leave tmp/game-N mounted with old contents; clear them.
+    for m in "${PD_SETTINGS%/*}"/tmp/game-*; do
+        if [[ -d "$m" ]] && grep -qF " $m " /proc/mounts; then
+            fusermount -u "$m" 2>/dev/null || fusermount -uz "$m" 2>/dev/null || true
+        fi
+    done
     ./partydeck --kwin --fullscreen --handler factorio-splitscreen >> log.txt 2>&1 || true
     KWIN_PID=""
     for _ in $(seq 1 20); do
