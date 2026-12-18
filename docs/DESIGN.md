@@ -14,8 +14,11 @@ follows.
 - Factorio is owned on Steam and linked to factorio.com. First plan was the standalone build from factorio.com.
   Revised the same day after the update wish: prefer the **Steam install's binary**, so Steam keeps Factorio up to
   date, with the standalone build as fallback (see "Updates").
-- Split screen is played **only docked to a TV**. Handheld is single player and outside this project. So layouts are
-  for 1920x1080, and all players use external controllers.
+- Split screen is played **only docked to a 4K TV (3840x2160)** (user decision 2026-12-18). Handheld is single player
+  and outside this project, and all players use external controllers.
+- **Seamless borderless windows (no borders, cannot be broken in settings):** Each client must fill its tile
+  edge-to-edge with zero window borders or titlebars, and changing settings inside Factorio must not be able to break
+  the borders or layout.
 - Controllers: Xbox, PlayStation and 8BitDo pads, including two of the same model. So isolation must work per
   device, not per vendor/product ID (bubblewrap, not SDL hints).
 - Player 1 leaving should not have to end the game: if possible, the others keep playing (host handover, below).
@@ -204,6 +207,24 @@ entity tooltips, Character/Crafting GUI, and Remote view / Map across all candid
 - **3 players default:** **PartyDeck's native 1+2 layout** — player 1 (host) at `1920x540` (100% UI scale) on top,
   players 2 and 3 at `960x540` (75% UI scale) on the bottom. Uses 100% of the TV with zero PartyDeck changes, and
   avoids both the unreadable 50% scale of `640x1080` columns and the wasted quadrant of a 2x2 grid.
+
+#### 4K TV (3840x2160) & seamless borderless lock (user decision 2026-12-18)
+
+- **4K TV output:** On a 4K TV, running the Deck's docked output at 4K gives PartyDeck's 1+2 split `3840x1080` (P1)
+  and two `1920x1080` quadrants (P2/P3), where all 3 players can run at 100%+ UI scale. However, rendering 2–3 native
+  4K-scaled Factorio clients may strain the Deck's GPU/VRAM (#6), so the recommended default is **1080p internal
+  render upscaled cleanly to 4K by gamescope/SteamOS** (giving the exact 1080p layout above with 1080p GPU cost),
+  with native 4K tiles (`3840x1080` / `1920x1080`, 100% UI scale for all 3) as an option if #6 shows the Deck handles
+  it.
+- **Seamless, borderless, tamper-proof windows:**
+  1. PartyDeck's KWin script sets `noBorder = true` and tiles every gamescope window flush edge-to-edge (`0.0`, `0.5`,
+     `1.0`) with zero gaps or titlebars.
+  2. Inside each gamescope container, Factorio runs fullscreen (`full-screen=true`), so Factorio itself has no window
+     decorations and cannot escape or resize its tile.
+  3. On **every launch**, the launcher re-enforces `full-screen=true`, `input-method=game-controller`, and the
+     per-player `custom-ui-scale` / `automatic-ui-scale=false` in each player's `config.ini` before starting Factorio.
+     Even if a player toggles fullscreen or resolution inside Factorio's settings menu, gamescope confines the window
+     during the session and the launcher resets `config.ini` cleanly on the next start.
 
 Screenshots (all captured in Factorio 2.1.25 controller mode):
 
