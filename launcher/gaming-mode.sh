@@ -12,6 +12,14 @@ set -euo pipefail
 export COUCH_HOME="${COUCH_HOME:-$HOME/factorio-splitscreen}"
 CURRENT_DIR="$COUCH_HOME/current"
 
+# Optional --new flag: tell Player 1's wrapper to create a fresh world on this launch (one-shot).
+mkdir -p "$COUCH_HOME/state"
+if [[ "${1:-}" == "--new" ]]; then
+    printf 'new\n' > "$COUCH_HOME/state/next-action"
+else
+    rm -f "$COUCH_HOME/state/next-action"
+fi
+
 # 1. Auto-update (never blocks launch if offline or if GitHub fails)
 if [[ -x "$CURRENT_DIR/launcher/update.sh" ]]; then
     "$CURRENT_DIR/launcher/update.sh" || true

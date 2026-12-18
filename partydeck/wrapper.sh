@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# PartyDeck per-instance wrapper for Factorio (#3, #4).
+# PartyDeck per-instance wrapper for Factorio (#3, #4, #10).
 # Invoked by PartyDeck inside gamescope + bubblewrap:
 #   wrapper.sh <INSTANCENUM> <INSTANCECOUNT> <WIDTH> <HEIGHT> <PROFILE> <GAMEDIR>
 #
-# - Instance 0 -> Player 1 (hosts latest save or creates a new world)
+# - Instance 0 -> Player 1 (hosts latest save, or a new world if one-shot flag is set)
 # - Instance 1..2 -> Players 2..3 (wait for host, join 127.0.0.1)
 # - Re-enforces seamless borderless fullscreen (inside gamescope), controller mode,
 #   and resolution-aware UI scale on EVERY launch so in-game settings cannot break borders.
+# - Supports in-place host handover (#10) and clean Save & Quit (#8) inside PartyDeck:
+#   when Player 1 triggers Leave, P1 exits after saving _autosave-couch-handover.zip
+#   (KWin auto-retiles remaining players), P2 restarts in-place as --host, and P3 reconnects.
 
 set -euo pipefail
 
@@ -62,30 +65,134 @@ ensure_player_env "$PLAYER_IDX" "$INSTANCE_COUNT"
 
 CFG_FILE="$COUCH_PLAYERS_DIR/p${PLAYER_IDX}/config.ini"
 SERVER_SETTINGS="$LAUNCHER_DIR/server-settings.json"
-HOST_LOG="$COUCH_PLAYERS_DIR/p1/data/factorio-current.log"
+NEXT_ACTION_FILE="$COUCH_STATE_DIR/next-action"
 
 echo "[partydeck-wrapper] player=$PLAYER_IDX/$INSTANCE_COUNT tile=${TILE_WIDTH}x${TILE_HEIGHT} profile=$PROFILE_NAME"
 
-if (( INSTANCE_NUM == 0 )); then
-    ACTION="${COUCH_ACTION:-continue}"
-    SAVE_FILE="$(resolve_save "$ACTION")"
-    rm -f "$HOST_LOG"
-    exec "$FACTORIO_BIN" \
-        --config "$CFG_FILE" \
-        --host "$SAVE_FILE" \
-        --server-settings "$SERVER_SETTINGS"
-else
-    # Wait up to 40s for Player 1's host instance to finish loading & start listening
-    elapsed=0
+GAME_PID=""
+cleanup() {
+    if [[ -n "$GAME_PID" ]] && kill -0 "$GAME_PID" 2>/dev/null; then
+        kill "$GAME_PID" 2>/dev/null || true
+        wait "$GAME_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
+
+wait_for_host_log() {
+    local host_log="$1"
+    local elapsed=0
     while (( elapsed < 80 )); do
-        if [[ -f "$HOST_LOG" ]] && grep -q "Hosting game at" "$HOST_LOG" 2>/dev/null; then
-            break
+        if [[ -f "$host_log" ]] && grep -q "Hosting game at" "$host_log" 2>/dev/null; then
+            return 0
         fi
         sleep 0.5
         elapsed=$(( elapsed + 1 ))
     done
+    return 1
+}
 
-    exec "$FACTORIO_BIN" \
-        --config "$CFG_FILE" \
-        --mp-connect 127.0.0.1
-fi
+CURRENT_HOST=1
+IS_HANDOVER=0
+
+while true; do
+    HOST_OUT="$COUCH_PLAYERS_DIR/p${CURRENT_HOST}/data/script-output"
+    HOST_LOG="$COUCH_PLAYERS_DIR/p${CURRENT_HOST}/data/factorio-current.log"
+    HANDOVER_SIG="$HOST_OUT/couch-handover-ready.txt"
+    QUIT_SIG="$HOST_OUT/couch-quit-ready.txt"
+
+    if (( PLAYER_IDX == CURRENT_HOST )); then
+        rm -f "$HANDOVER_SIG" "$QUIT_SIG" "$HOST_LOG"
+        if (( IS_HANDOVER == 1 )); then
+            SAVE_FILE="$(resolve_save handover)"
+        else
+            ACTION="${COUCH_ACTION:-continue}"
+            if [[ -f "$NEXT_ACTION_FILE" ]]; then
+                ACTION="$(tr -d '[:space:]' < "$NEXT_ACTION_FILE")"
+                rm -f "$NEXT_ACTION_FILE"
+            fi
+            SAVE_FILE="$(resolve_save "$ACTION")"
+        fi
+        echo "[partydeck-wrapper] Player $PLAYER_IDX hosting $SAVE_FILE"
+        "$FACTORIO_BIN" \
+            --config "$CFG_FILE" \
+            --host "$SAVE_FILE" \
+            --server-settings "$SERVER_SETTINGS" &
+        GAME_PID=$!
+    else
+        wait_for_host_log "$HOST_LOG" || true
+        echo "[partydeck-wrapper] Player $PLAYER_IDX connecting to 127.0.0.1 (host=P$CURRENT_HOST)"
+        "$FACTORIO_BIN" \
+            --config "$CFG_FILE" \
+            --mp-connect 127.0.0.1 &
+        GAME_PID=$!
+    fi
+
+    # Supervise this Factorio process for clean Save & Quit or Host Handover signals
+    HANDOVER_TRIGGERED=0
+    while kill -0 "$GAME_PID" 2>/dev/null; do
+        if [[ -f "$QUIT_SIG" ]]; then
+            echo "[partydeck-wrapper] Save & Quit signal seen; closing Player $PLAYER_IDX cleanly."
+            sleep 0.5
+            kill "$GAME_PID" 2>/dev/null || true
+            wait "$GAME_PID" 2>/dev/null || true
+            GAME_PID=""
+            if (( PLAYER_IDX == CURRENT_HOST )); then
+                sync_host_saves_to_canonical "$CURRENT_HOST"
+            fi
+            exit 0
+        fi
+
+        if [[ -f "$HANDOVER_SIG" ]]; then
+            leaving_idx="$(sed -n 's/^player_index=\([0-9]*\).*/\1/p' "$HANDOVER_SIG" | head -n1)"
+            leaving_idx="${leaving_idx:-$CURRENT_HOST}"
+
+            if (( leaving_idx != CURRENT_HOST )); then
+                if (( PLAYER_IDX == leaving_idx )); then
+                    echo "[partydeck-wrapper] Non-host Player $PLAYER_IDX leaving cleanly."
+                    rm -f "$HANDOVER_SIG"
+                    kill "$GAME_PID" 2>/dev/null || true
+                    wait "$GAME_PID" 2>/dev/null || true
+                    GAME_PID=""
+                    exit 0
+                fi
+                sleep 0.5
+                continue
+            fi
+
+            echo "[partydeck-wrapper] Host handover signal seen by Player $PLAYER_IDX (host=P$CURRENT_HOST)."
+            HANDOVER_TRIGGERED=1
+            # Brief pause so all sibling wrappers observe the signal before the next host clears it
+            sleep 1
+            kill "$GAME_PID" 2>/dev/null || true
+            wait "$GAME_PID" 2>/dev/null || true
+            GAME_PID=""
+            if (( PLAYER_IDX == CURRENT_HOST )); then
+                sync_host_saves_to_canonical "$CURRENT_HOST"
+            fi
+            break
+        fi
+
+        sleep 0.5
+    done
+
+    if (( HANDOVER_TRIGGERED == 1 )); then
+        if (( PLAYER_IDX == CURRENT_HOST )); then
+            # Departing host exits cleanly; PartyDeck KWin hooks windowRemoved (to verify on Deck)
+            echo "[partydeck-wrapper] Departing host Player $PLAYER_IDX exiting after handover save."
+            exit 0
+        fi
+        CURRENT_HOST=$(( CURRENT_HOST + 1 ))
+        IS_HANDOVER=1
+        # Wait briefly for departing host to sync save and release UDP port 34197
+        sleep 1.5
+        continue
+    fi
+
+    # Normal exit
+    wait "$GAME_PID" 2>/dev/null || true
+    GAME_PID=""
+    if (( PLAYER_IDX == CURRENT_HOST )); then
+        sync_host_saves_to_canonical "$CURRENT_HOST"
+    fi
+    break
+done

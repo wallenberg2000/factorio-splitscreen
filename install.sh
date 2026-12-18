@@ -42,22 +42,53 @@ else
         -o "$COUCH_HOME/launcher/update.sh"
     chmod +x "$COUCH_HOME/launcher/update.sh"
     "$COUCH_HOME/launcher/update.sh"
+
+    # Pre-release fallback: if no v* GitHub Release has been tagged yet, bootstrap from main tarball
+    if [[ ! -L "$COUCH_HOME/current" ]]; then
+        echo "[install] No tagged release found yet; bootstrapping from main branch..."
+        TMP_DEV="$(mktemp -d)"
+        if curl -fsSL "${CURL_AUTH[@]}" \
+            "https://api.github.com/repos/${GITHUB_REPO}/tarball/main" \
+            -o "$TMP_DEV/main.tar.gz"; then
+            BOOT_DIR="$COUCH_HOME/releases/bootstrap"
+            rm -rf "$BOOT_DIR"
+            mkdir -p "$BOOT_DIR"
+            tar -xzf "$TMP_DEV/main.tar.gz" --strip-components=1 -C "$BOOT_DIR"
+            chmod +x "$BOOT_DIR"/launcher/*.sh "$BOOT_DIR"/partydeck/*.sh 2>/dev/null || true
+            ln -sfn "$BOOT_DIR" "$COUCH_HOME/current"
+            "$BOOT_DIR/launcher/update.sh" || true
+        fi
+        rm -rf "$TMP_DEV"
+    fi
 fi
 
-# Create a Desktop entry so the user can add it to Steam in one click (Add Non-Steam Game)
+# Create Desktop entries so the user can add them to Steam in one click (Add Non-Steam Game)
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$DESKTOP_DIR"
+
 DESKTOP_FILE="$DESKTOP_DIR/factorio-splitscreen.desktop"
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Name=Factorio Split-Screen
-Comment=2-3 player seamless borderless couch co-op Factorio
+Comment=2-3 player seamless borderless couch co-op Factorio (Continue last world)
 Exec=$COUCH_HOME/current/launcher/gaming-mode.sh
 Type=Application
 Categories=Game;
 Terminal=false
 EOF
 chmod +x "$DESKTOP_FILE"
+
+DESKTOP_NEW_FILE="$DESKTOP_DIR/factorio-splitscreen-new.desktop"
+cat > "$DESKTOP_NEW_FILE" <<EOF
+[Desktop Entry]
+Name=Factorio Split-Screen (New World)
+Comment=Start a fresh 2-3 player couch co-op Factorio world (keeps old saves)
+Exec=$COUCH_HOME/current/launcher/gaming-mode.sh --new
+Type=Application
+Categories=Game;
+Terminal=false
+EOF
+chmod +x "$DESKTOP_NEW_FILE"
 
 echo ""
 echo "=== Install complete! ==="
