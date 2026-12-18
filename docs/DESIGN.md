@@ -312,14 +312,47 @@ once by hand and updated through the game's own built-in updater.
 - Never touch the user's real Factorio install, saves or settings. Tests use `--config` with a folder in `.testenv/`
   (git-ignored).
 
+### Saves, continue, new world, and clean quit (#8)
+
+- **Isolated per-player saves + canonical store:** Each player keeps its own `players/pN/data/saves/` folder so
+  multiple clients can never write `_autosave*.zip` to the same file simultaneously. Canonical worlds live in
+  `~/factorio-splitscreen/saves/`, and the launcher atomically copies only the **host's** newest save (handover,
+  quit, or latest autosave) back into `~/factorio-splitscreen/saves/` on handover or session exit.
+- **`--host` does not save on quit (tested on Factorio 2.1.25):** Closing a `--host` client window (`SIGTERM` /
+  `WM_CLOSE`) exits without saving the world. Two layers prevent lost progress:
+  1. **Autosave crash insurance:** `autosave-interval=10` minutes and `autosave-slots=5` enforced in `config.ini`
+     and `server-settings.json` (avoids frequent mid-game save freezes on the Deck while still capping crash loss).
+  2. **Explicit Save & Quit / Leave & Handover in `couch-coop`:** Calls `game.auto_save("couch-quit")` or
+     `game.auto_save("couch-handover")` (verified blocking in multiplayer on Factorio 2.1.25: writes
+     `_autosave-couch-handover.zip` in ~50 ms on a fresh map), then writes a next-tick signal file via
+     `helpers.write_file(...)` which only runs after the save is flushed to disk. The launcher watches for that
+     signal and closes/hands over cleanly with zero race condition.
+- **Continue vs New map (`launcher/saves.sh`):**
+  - **Continue (default):** Picks the newest `.zip` in `~/factorio-splitscreen/saves/` (excluding `*.tmp.zip`), so
+    manual saves, regular autosaves, clean-quit saves, and handover saves are all picked up automatically. If no
+    save exists yet, it creates one automatically.
+  - **New world (`--new`):** Creates `world-YYYYMMDD-HHMMSS.zip` via `factorio --create` without overwriting older
+    worlds. Controller-only flow: the Gaming Mode shortcut defaults to Continue, with an optional "New World"
+    shortcut or menu option.
+
+### Steam binary vs standalone build (measured on Factorio 2.1.25)
+
+Tested launching 3 simultaneous Steam `factorio.exe` instances on Windows with `--config`:
+- Without `SteamAppId=427520`, the Steam binary immediately exits with `Steam requires game restart, restarting...`.
+- With `SteamAppId=427520` and Steam running, Factorio loads **Steam Cloud `player-data.json`**, overriding every
+  instance's local `service-username` with the same Steam account name and loading the user's real cloud host
+  settings (`UserVerificationMissing` / `PasswordMissing`).
+- **Implication:** On SteamOS inside PartyDeck's bubblewrap, #1 must verify whether isolating Steam's IPC socket
+  makes the Steam binary fall back cleanly to local `player-data.json`. If not, the **standalone DRM-free Linux
+  build** from factorio.com (no Steam API, no Steam Cloud) is required. `launcher/common.sh` checks the standalone
+  build first (`~/factorio-splitscreen/factorio/bin/x64/factorio`) and falls back to the Steam install.
+
 ## Open questions
 
 - Can PartyDeck give each instance a different command line, through its variable interpolation or the profile
   name? (#3)
-- Does `--host` start cleanly from a script on Linux, respect `--server-settings`, and save when the host quits?
-  (#1, #8)
-- Does `game.auto_save` exist in 2.x and can the launcher tell when the handover save is finished? How long does the
-  handover reload take? (#10)
-- RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save. (#6)
-- Can the Steam copy's binary run 2-3 times outside Steam? If yes, Steam handles Factorio updates. (#1, #11)
+- Does the Steam Linux binary inside PartyDeck's bubblewrap fall back to local `player-data.json` without Steam
+  Cloud username collision, or do we require the standalone build? (#1, #11)
+- How long does the handover reload take on a mid-game save on the Deck? (#10)
+- RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save on the Deck. (#6)
 - Public repo or a read-only token on the Deck? (#11)
