@@ -194,6 +194,8 @@ entity tooltips, Character/Crafting GUI, and Remote view / Map across all candid
 - **PartyDeck's built-in tiling:** Both `res/splitscreen_kwin.js` (horizontal) and `res/splitscreen_kwin_vertical.js`
   (vertical) tile 3 instances the same way: **player 1 gets the full top half (`1920x540`) and players 2 & 3 get the
   two bottom quadrants (`960x540` each)**. There is no wasted fourth quadrant and no custom KWin script needed.
+  Both scripts also hook `workspace.windowRemoved.connect(gamescopeSplitscreenDelayed)`, which should re-tile the
+  remaining players after a host handover closes player 1's window (**to verify on the Deck**).
 
 | Window | UI scale that fits | Main GUI (Character/Crafting) | Map / HUD / Tooltips | Verdict |
 |---|---|---|---|---|
@@ -349,10 +351,8 @@ Tested launching 3 simultaneous Steam `factorio.exe` instances on Windows with `
 
 ## Open questions
 
-- Can PartyDeck give each instance a different command line, through its variable interpolation or the profile
-  name? (#3)
-- Does the Steam Linux binary inside PartyDeck's bubblewrap fall back to local `player-data.json` without Steam
-  Cloud username collision, or do we require the standalone build? (#1, #11)
+- Does the Steam Linux binary inside PartyDeck's bubblewrap (`use_goldberg: true`, `steam_appid: 427520`) avoid
+  Steam Cloud username collision and start 2-3 times cleanly, or do we require the standalone build? (#1, #11)
 - How long does the handover reload take on a mid-game save on the Deck? (#10)
 - RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save on the Deck. (#6)
 - Public repo or a read-only token on the Deck? (#11)
