@@ -228,10 +228,10 @@ entity tooltips, Character/Crafting GUI, and Remote view / Map across all candid
 
 Screenshots (all captured in Factorio 2.1.25 controller mode):
 
-- `1920x540` at 100% — [HUD & tooltip](images/layout-1920x540-100pct-hud.png), [Character/Crafting](images/layout-1920x540-100pct-inv.png)
-- `960x1080` at 75% — [Character/Crafting](images/layout-960x1080-75pct-inv.png)
-- `960x540` at 75% — [Character/Crafting](images/layout-960x540-75pct-inv.png), [Remote view / Map](images/layout-960x540-75pct-map.png)
-- `640x1080` at 50% (rejected) — [Character/Crafting](images/layout-640x1080-50pct-inv.png)
+- `1920x540` at 100% — [HUD & tooltip](images/layout-1920x540-100pct-hud.jpg), [Character/Crafting](images/layout-1920x540-100pct-inv.jpg)
+- `960x1080` at 75% — [Character/Crafting](images/layout-960x1080-75pct-inv.jpg)
+- `960x540` at 75% — [Character/Crafting](images/layout-960x540-75pct-inv.jpg), [Remote view / Map](images/layout-960x540-75pct-map.jpg)
+- `640x1080` at 50% (rejected) — [Character/Crafting](images/layout-640x1080-50pct-inv.jpg)
 
 ## Pieces
 
