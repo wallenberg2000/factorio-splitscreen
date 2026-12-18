@@ -80,6 +80,41 @@ if [[ ! -x "$PARTYDECK_DIR/partydeck" ]]; then
     echo "Start the shortcut once while online, or run install.sh again." >&2
     exit 1
 fi
+# Gaming Mode's gamescope only shows a window tagged with the running game's Steam app id
+# (STEAM_GAME). Steam's overlay library normally tags game windows, but kwin_wayland has
+# file capabilities, so that library can't load into it, and the screen would stay on
+# Steam's loading spinner. Tag KWin's window ourselves once it appears.
+tag_kwin_window() {
+    [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]] || return 0
+    command -v xprop >/dev/null && command -v xwininfo >/dev/null || return 0
+    local appid d win _
+    # Steam passes the app id it started. For a non-Steam shortcut SteamAppId is 0 and
+    # the id sits in the top 32 bits of SteamGameId.
+    appid="${SteamAppId:-0}"
+    if [[ ! "$appid" =~ ^[1-9][0-9]*$ ]]; then
+        if [[ "${SteamGameId:-}" =~ ^[0-9]{11,}$ ]]; then
+            # Too big for bash arithmetic (unsigned 64-bit), so let Python shift it.
+            appid="$(python3 -c 'import sys; print(int(sys.argv[1]) >> 32)' "$SteamGameId" || true)"
+        else
+            appid="${SteamGameId:-427520}"
+        fi
+    fi
+    [[ "$appid" =~ ^[1-9][0-9]*$ ]] || appid=427520
+    for _ in $(seq 1 60); do
+        for d in :0 :1; do
+            win="$(DISPLAY=$d xwininfo -root -children 2>/dev/null \
+                | awk '/"KDE Wayland Compositor/ {print $1; exit}' || true)"
+            if [[ -n "$win" ]]; then
+                DISPLAY=$d xprop -id "$win" -f STEAM_GAME 32c -set STEAM_GAME "$appid" \
+                    && echo "[gaming-mode $(date +%T)] Showing PartyDeck (window $win on $d, app $appid)."
+                return 0
+            fi
+        done
+        sleep 0.5
+    done
+    echo "[gaming-mode $(date +%T)] KWin window not found; the screen may stay on loading."
+}
+
 cd "$PARTYDECK_DIR"
 while true; do
     rm -f "$COUCH_STATE_DIR/rejoin-requested"
@@ -94,6 +129,7 @@ while true; do
         echo "[gaming-mode $(date +%T)] PartyDeck session not found; see $PARTYDECK_DIR/log.txt" >> "$LOG"
         exit 1
     fi
+    tag_kwin_window >> "$LOG" 2>&1 &
     "$ROOT_DIR/launcher/session-watch.sh" "$KWIN_PID" || true
     while kill -0 "$KWIN_PID" 2>/dev/null; do sleep 1; done
     if [[ -f "$COUCH_STATE_DIR/rejoin-requested" ]]; then
