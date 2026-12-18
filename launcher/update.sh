@@ -29,6 +29,27 @@ fi
 
 log() { echo "[update] $*"; }
 
+# API URL of a release asset, by file name. Private repos only serve assets through
+# the API (/releases/assets/<id> with "Accept: application/octet-stream"); the
+# browser_download_url refuses tokens. Works for public repos too. Pure tr + awk,
+# no jq: splitting on , { } puts every JSON field on its own line, and GitHub lists an
+# asset's "url" before its "name".
+asset_api_url() {
+    local json="$1" want="$2"
+    printf '%s' "$json" | tr ',{}' '\n\n\n' | awk -v want="$want" '
+        /"url"[[:space:]]*:[[:space:]]*"https:\/\/api\.github\.com\/repos\/[^"]*\/releases\/assets\/[0-9]+"/ {
+            match($0, /https:[^"]+/); u = substr($0, RSTART, RLENGTH)
+        }
+        /"name"[[:space:]]*:/ {
+            if (index($0, "\"" want "\"") && u != "") { print u; exit }
+        }'
+}
+
+download_asset() { # api_url output_file max_seconds
+    curl -fsSL --connect-timeout 3 --max-time "$3" "${CURL_AUTH[@]}" \
+        -H "Accept: application/octet-stream" -o "$2" "$1"
+}
+
 # Rollback helper: `./update.sh --rollback`
 if [[ "${1:-}" == "--rollback" ]]; then
     if [[ -L "$PREV_LINK" ]]; then
@@ -42,7 +63,10 @@ if [[ "${1:-}" == "--rollback" ]]; then
     fi
 fi
 
-# Fetch pinned PartyDeck AppImage if missing or version changed
+# Fetch the pinned PartyDeck SteamOS package if missing or the version changed.
+# The SteamOS package (not the AppImage) has GamingModeLauncher.sh, which starts
+# PartyDeck with its own KWin session in Gaming Mode; it runs ./partydeck, so it must
+# be started from inside $PARTYDECK_DIR (gaming-mode.sh does that).
 ensure_partydeck() {
     local manifest="$1"
     [[ -f "$manifest" ]] || return 0
@@ -53,7 +77,7 @@ ensure_partydeck() {
     local ver_file="$PARTYDECK_DIR/.version"
     local installed=""
     [[ -f "$ver_file" ]] && installed="$(tr -d '[:space:]' < "$ver_file")"
-    if [[ "$installed" == "$wanted" && -x "$PARTYDECK_DIR/PartyDeck.AppImage" ]]; then
+    if [[ "$installed" == "$wanted" && -x "$PARTYDECK_DIR/GamingModeLauncher.sh" ]]; then
         return 0
     fi
 
@@ -64,19 +88,24 @@ ensure_partydeck() {
     [[ -n "$pd_json" ]] || { log "Offline or PartyDeck release unavailable; keeping existing."; return 0; }
 
     local url
-    url="$(printf '%s' "$pd_json" | grep -oE 'https://[^"]+\.AppImage' | head -n1 || true)"
-    [[ -n "$url" ]] || { log "No AppImage asset found in PartyDeck $wanted."; return 0; }
+    url="$(printf '%s' "$pd_json" | grep -oE 'https://[^"]+-SteamOS-x86_64\.tar\.gz' | head -n1 || true)"
+    [[ -n "$url" ]] || { log "No SteamOS package found in PartyDeck $wanted."; return 0; }
 
-    local tmp_app="$PARTYDECK_DIR/PartyDeck.AppImage.tmp"
-    if curl -fsSL --connect-timeout 5 --max-time 120 -o "$tmp_app" "$url"; then
-        chmod +x "$tmp_app"
-        mv "$tmp_app" "$PARTYDECK_DIR/PartyDeck.AppImage"
+    local tmp
+    tmp="$(mktemp -d)"
+    if curl -fsSL --connect-timeout 5 --max-time 300 -o "$tmp/partydeck.tar.gz" "$url" \
+        && mkdir -p "$tmp/new" && tar -xzf "$tmp/partydeck.tar.gz" -C "$tmp/new" \
+        && [[ -x "$tmp/new/GamingModeLauncher.sh" && -x "$tmp/new/partydeck" ]]; then
+        rm -rf "$PARTYDECK_DIR.old"
+        [[ -d "$PARTYDECK_DIR" ]] && mv "$PARTYDECK_DIR" "$PARTYDECK_DIR.old"
+        mv "$tmp/new" "$PARTYDECK_DIR"
         printf '%s\n' "$wanted" > "$ver_file"
+        rm -rf "$PARTYDECK_DIR.old"
         log "Installed PartyDeck $wanted."
     else
-        rm -f "$tmp_app"
         log "PartyDeck download failed; keeping existing."
     fi
+    rm -rf "$tmp"
 }
 
 install_from_dev() {
@@ -140,8 +169,8 @@ if [[ -L "$CURRENT_LINK" && "$(readlink "$CURRENT_LINK")" == "$TARGET_DIR" ]]; t
 fi
 
 ARCHIVE_NAME="factorio-splitscreen-${TAG}.tar.gz"
-ARCHIVE_URL="$(printf '%s' "$RELEASE_JSON" | grep -oE "https://[^\"]+/${ARCHIVE_NAME}" | head -n1 || true)"
-SHA_URL="$(printf '%s' "$RELEASE_JSON" | grep -oE "https://[^\"]+/${ARCHIVE_NAME}\.sha256" | head -n1 || true)"
+ARCHIVE_URL="$(asset_api_url "$RELEASE_JSON" "$ARCHIVE_NAME" || true)"
+SHA_URL="$(asset_api_url "$RELEASE_JSON" "${ARCHIVE_NAME}.sha256" || true)"
 
 if [[ -z "$ARCHIVE_URL" || -z "$SHA_URL" ]]; then
     log "Release $TAG missing tarball or checksum; starting installed version."
@@ -152,11 +181,11 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 log "Downloading $TAG..."
-if ! curl -fsSL --connect-timeout 3 --max-time 30 "${CURL_AUTH[@]}" -o "$TMP_DIR/$ARCHIVE_NAME" "$ARCHIVE_URL"; then
+if ! download_asset "$ARCHIVE_URL" "$TMP_DIR/$ARCHIVE_NAME" 60; then
     log "Download failed; starting installed version."
     exit 0
 fi
-if ! curl -fsSL --connect-timeout 3 --max-time 10 "${CURL_AUTH[@]}" -o "$TMP_DIR/${ARCHIVE_NAME}.sha256" "$SHA_URL"; then
+if ! download_asset "$SHA_URL" "$TMP_DIR/${ARCHIVE_NAME}.sha256" 10; then
     log "Checksum download failed; starting installed version."
     exit 0
 fi

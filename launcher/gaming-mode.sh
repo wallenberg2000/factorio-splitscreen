@@ -68,16 +68,14 @@ with open(p, "w", encoding="utf-8") as f:
 PY
 fi
 
-# 4. Launch PartyDeck (Gaming Mode wrapper if installed, else AppImage)
-PARTYDECK_BIN="$COUCH_HOME/partydeck/GamingModeLauncher.sh"
-PARTYDECK_APPIMAGE="$COUCH_HOME/partydeck/PartyDeck.AppImage"
-
-if [[ -x "$PARTYDECK_BIN" ]]; then
-    exec "$PARTYDECK_BIN"
-elif [[ -x "$PARTYDECK_APPIMAGE" ]]; then
-    exec "$PARTYDECK_APPIMAGE"
+# 4. Launch PartyDeck. GamingModeLauncher.sh runs ./partydeck --kwin --fullscreen, so it
+#    must start from inside the PartyDeck folder.
+PARTYDECK_DIR="$COUCH_HOME/partydeck"
+if [[ -x "$PARTYDECK_DIR/GamingModeLauncher.sh" ]]; then
+    cd "$PARTYDECK_DIR"
+    exec ./GamingModeLauncher.sh
 else
-    echo "ERROR: PartyDeck not found in $COUCH_HOME/partydeck/." >&2
-    echo "Run install.sh in Desktop Mode to download PartyDeck." >&2
+    echo "ERROR: PartyDeck not found in $PARTYDECK_DIR/." >&2
+    echo "Start the shortcut once while online, or run install.sh again in Desktop Mode." >&2
     exit 1
 fi

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # One-line Steam Deck Desktop Mode installer for factorio-splitscreen (#11).
 #
-# Usage (Konsole in Desktop Mode):
+# Usage (Konsole in Desktop Mode), public repo:
 #   curl -fsSL https://raw.githubusercontent.com/wallenberg2000/factorio-splitscreen/main/install.sh | bash
 #
-# If the GitHub repo is private, pass a read-only fine-grained token:
-#   GITHUB_TOKEN=github_pat_... curl -fsSL ... | bash
+# Private repo: a read-only fine-grained token is needed for the first download *and*
+# by bash (which saves it for update.sh). The token is typed hidden, not into history:
+#   read -rsp "GitHub token: " T; echo
+#   curl -fsSL -H "Authorization: Bearer $T" https://raw.githubusercontent.com/wallenberg2000/factorio-splitscreen/main/install.sh | GITHUB_TOKEN="$T" bash
 
 set -euo pipefail
 

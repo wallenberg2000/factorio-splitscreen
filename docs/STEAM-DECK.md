@@ -29,9 +29,19 @@ Paste this line into Konsole and press Enter (you can use a USB keyboard, or the
 curl -fsSL https://raw.githubusercontent.com/wallenberg2000/factorio-splitscreen/main/install.sh | bash
 ```
 
-*(If the GitHub repository is kept private, prefix the command with your read-only token: `GITHUB_TOKEN=github_pat_... curl -fsSL ... | bash`.)*
+*(The repository is private for now. Instead of the line above, run these two lines. The first asks for your
+read-only GitHub token (see below) without showing it; the second installs.)*
 
-This creates `~/factorio-splitscreen/`, downloads the latest release and the pinned PartyDeck AppImage, installs the `couch-coop` mod and Factorio handler, and creates a **Factorio Split-Screen** app entry. Nothing is modified outside your home folder, so SteamOS updates will never wipe it.
+```bash
+read -rsp "GitHub token: " T; echo
+curl -fsSL -H "Authorization: Bearer $T" https://raw.githubusercontent.com/wallenberg2000/factorio-splitscreen/main/install.sh | GITHUB_TOKEN="$T" bash
+```
+
+*The token: on github.com go to Settings → Developer settings → Fine-grained tokens → Generate new token.
+Repository access: only `wallenberg2000/factorio-splitscreen`. Permissions: Contents **read-only**. It is saved
+once in `~/factorio-splitscreen/github-token` and used for automatic updates.*
+
+This creates `~/factorio-splitscreen/`, downloads the latest release and the pinned PartyDeck version for SteamOS, installs the `couch-coop` mod and Factorio handler, and creates a **Factorio Split-Screen** app entry. Nothing is modified outside your home folder, so SteamOS updates will never wipe it.
 
 ---
 
