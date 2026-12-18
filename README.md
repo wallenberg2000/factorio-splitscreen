@@ -5,7 +5,7 @@ character and part of the screen, in one shared factory.
 
 **Status:** planning. Nothing runs yet; the work is tracked as issues on Gitea.
 
-## How it works (planned)
+## How it works
 
 Factorio has no local multiplayer: one game client is one player, and the mod API cannot add a second player, tell
 two controllers apart or make a second view you can build in. So, like every PC game that got split screen without
