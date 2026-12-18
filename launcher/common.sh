@@ -199,6 +199,8 @@ EOF
 # Number of real game controllers plugged in. Steam's own virtual pads (vendor 28de:
 # Steam Input and the Deck's built-in controls) are not counted, the same rule PartyDeck
 # uses (pad_filter_type NoSteamInput). Prints 0 when nothing can be read.
+# Port player 1 hosts the game on (Factorio picks a random one when --host gets none).
+COUCH_GAME_PORT="${COUCH_GAME_PORT:-34197}"
 COUCH_UDP_PORT="${COUCH_UDP_PORT:-34300}"
 count_pads() {
     local n=0 ev name vendor props

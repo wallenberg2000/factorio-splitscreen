@@ -152,6 +152,7 @@ while true; do
         "$FACTORIO_BIN" \
             --config "$CFG_FILE" \
             --host "$SAVE_FILE" \
+            --port "$COUCH_GAME_PORT" \
             --server-settings "$SERVER_SETTINGS" \
             --enable-lua-udp "$COUCH_UDP_PORT" &
         GAME_PID=$!
@@ -160,7 +161,7 @@ while true; do
         echo "[partydeck-wrapper] Player $PLAYER_IDX connecting to 127.0.0.1 (host=P$CURRENT_HOST)"
         "$FACTORIO_BIN" \
             --config "$CFG_FILE" \
-            --mp-connect 127.0.0.1 &
+            --mp-connect "127.0.0.1:$COUCH_GAME_PORT" &
         GAME_PID=$!
     fi
 
@@ -237,7 +238,7 @@ while true; do
         OLD_HOST="$CURRENT_HOST"
         CURRENT_HOST="$(next_host_after "$OLD_HOST")"
         IS_HANDOVER=1
-        # Wait briefly for the departing host to release UDP port 34197. The new host
+        # Wait briefly for the departing host to release the game port. The new host
         # loads the departing host's own handover save (resolve_save handover), so it
         # does not depend on the copy into the shared saves folder being finished.
         sleep 1.5

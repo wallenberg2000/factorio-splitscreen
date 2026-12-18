@@ -127,6 +127,7 @@ start_session() {
         "$FACTORIO_BIN" \
             --config "$COUCH_PLAYERS_DIR/p1/config.ini" \
             --start-server "$save_path" \
+            --port "$COUCH_GAME_PORT" \
             --server-settings "$SERVER_SETTINGS" \
             --console-log "$srv_log" &
         HEADLESS_PID=$!
@@ -136,7 +137,7 @@ start_session() {
         for p in "${active_players[@]}"; do
             "$FACTORIO_BIN" \
                 --config "$COUCH_PLAYERS_DIR/p${p}/config.ini" \
-                --mp-connect 127.0.0.1 &
+                --mp-connect "127.0.0.1:$COUCH_GAME_PORT" &
             PIDS[$p]=$!
         done
     else
@@ -146,6 +147,7 @@ start_session() {
         "$FACTORIO_BIN" \
             --config "$COUCH_PLAYERS_DIR/p${host_idx}/config.ini" \
             --host "$save_path" \
+            --port "$COUCH_GAME_PORT" \
             --server-settings "$SERVER_SETTINGS" &
         PIDS[$host_idx]=$!
 
@@ -157,7 +159,7 @@ start_session() {
             echo "[launcher] Connecting Player $p to 127.0.0.1"
             "$FACTORIO_BIN" \
                 --config "$COUCH_PLAYERS_DIR/p${p}/config.ini" \
-                --mp-connect 127.0.0.1 &
+                --mp-connect "127.0.0.1:$COUCH_GAME_PORT" &
             PIDS[$p]=$!
         done
     fi
