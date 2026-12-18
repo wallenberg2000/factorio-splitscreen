@@ -92,6 +92,18 @@ Terminal=false
 EOF
 chmod +x "$DESKTOP_NEW_FILE"
 
+DESKTOP_TOKEN_FILE="$DESKTOP_DIR/factorio-splitscreen-token.desktop"
+cat > "$DESKTOP_TOKEN_FILE" <<EOF2
+[Desktop Entry]
+Name=Factorio Split-Screen: Enter update token
+Comment=Paste the read-only GitHub token once so updates install automatically
+Exec=$COUCH_HOME/current/launcher/set-token.sh
+Type=Application
+Categories=Game;
+Terminal=false
+EOF2
+chmod +x "$DESKTOP_TOKEN_FILE"
+
 echo ""
 echo "=== Install complete! ==="
 echo "Next (one-time) steps in Desktop Mode:"

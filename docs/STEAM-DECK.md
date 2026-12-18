@@ -41,6 +41,10 @@ curl -fsSL -H "Authorization: Bearer $T" https://raw.githubusercontent.com/walle
 Repository access: only `wallenberg2000/factorio-splitscreen`. Permissions: Contents **read-only**. It is saved
 once in `~/factorio-splitscreen/github-token` and used for automatic updates.*
 
+*Already installed without a token (for example over SSH)? No terminal needed: create the token in the Deck's
+browser and copy it, then open the app **Factorio Split-Screen: Enter update token** (Desktop Mode application
+menu → Games), paste, press OK. It checks the token with GitHub, saves it, and installs the latest release.*
+
 This creates `~/factorio-splitscreen/`, downloads the latest release and the pinned PartyDeck version for SteamOS, installs the `couch-coop` mod and Factorio handler, and creates a **Factorio Split-Screen** app entry. Nothing is modified outside your home folder, so SteamOS updates will never wipe it.
 
 ---
