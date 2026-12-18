@@ -104,8 +104,27 @@ Terminal=false
 EOF2
 chmod +x "$DESKTOP_TOKEN_FILE"
 
+# Add both Steam shortcuts (Steam Input off) so Desktop Mode is never needed again.
+# Steam rewrites its files when it exits, so this only works while Steam is closed.
+STEAM_DONE=no
+if command -v python3 >/dev/null 2>&1; then
+    if pgrep -x steam >/dev/null 2>&1; then
+        echo "Steam is running: close Steam and run install.sh again to add the Steam shortcuts automatically."
+    else
+        SC="$COUCH_HOME/current/launcher/steam-shortcut.py"
+        python3 "$SC" "$COUCH_HOME/current/launcher/gaming-mode.sh" --name "Factorio Split-Screen" \
+            && python3 "$SC" "$COUCH_HOME/current/launcher/gaming-mode.sh" --name "Factorio Split-Screen (New World)" --options "--new" \
+            && STEAM_DONE=yes
+    fi
+fi
+
 echo ""
 echo "=== Install complete! ==="
+if [[ "$STEAM_DONE" == yes ]]; then
+    echo "Steam shortcuts 'Factorio Split-Screen' and '(New World)' added, Steam Input off."
+    echo "Go to Gaming Mode, connect 2-3 controllers and start one. Updates install themselves at launch."
+    exit 0
+fi
 echo "Next (one-time) steps in Desktop Mode:"
 echo "  1. Open Steam -> Games -> Add a Non-Steam Game -> pick 'Factorio Split-Screen'"
 echo "     (or browse to $COUCH_HOME/current/launcher/gaming-mode.sh)."

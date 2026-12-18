@@ -15,6 +15,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check scripts before releasing (a broken release must never reach the Deck)
+        run: |
+          set -euo pipefail
+          for f in install.sh launcher/*.sh partydeck/*.sh; do bash -n "$f"; done
+          python3 -m py_compile launcher/steam-shortcut.py
+          python3 -c "import json; json.load(open('manifest.json')); json.load(open('partydeck/handler.json'))"
+          bash launcher/tests/saves_test.sh
+
       - name: Package release archive
         env:
           TAG: ${{ github.ref_name }}
