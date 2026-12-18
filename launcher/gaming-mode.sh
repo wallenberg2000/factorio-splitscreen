@@ -122,10 +122,11 @@ tag_kwin_window() {
 
 # PartyDeck checks GitHub for its own updates on every start and ignores every controller
 # until that finishes; on slow Wi-Fi the join screen then looks frozen. We update PartyDeck
-# ourselves (update.sh), so turn its check off. Other settings in the file are kept.
+# ourselves (update.sh), so turn its check off. Also split two players side by side.
+# Other settings in the file are kept.
 PD_SETTINGS="${PARTYDECK_DATA_DIR:-$HOME/.local/share/partydeck}/settings.json"
 mkdir -p "$(dirname "$PD_SETTINGS")"
-python3 - "$PD_SETTINGS" <<'EOF' || echo "[gaming-mode $(date +%T)] Could not turn off PartyDeck's update check." >> "$LOG"
+python3 - "$PD_SETTINGS" <<'EOF' || echo "[gaming-mode $(date +%T)] Could not write PartyDeck's settings." >> "$LOG"
 import json, os, sys
 p = sys.argv[1]
 d = {}
@@ -134,10 +135,21 @@ if os.path.exists(p):
         d = json.load(open(p))
     except Exception:
         d = {}
-if d.get("check_for_updates") is not False:
-    d["check_for_updates"] = False
+want = {
+    "check_for_updates": False,
+    # Two players side by side (left/right) instead of top/bottom.
+    "vertical_two_player": True,
+}
+if any(d.get(k) != v for k, v in want.items()):
+    d.update(want)
     json.dump(d, open(p, "w"), indent=2)
 EOF
+
+# Gaming Mode sets SDL_ENABLE_STEAM_SCREEN_KEYBOARD, so SDL (in gamescope and Factorio)
+# runs `steam steam://open/keyboard` whenever text input starts. Inside PartyDeck each
+# player has their own home folder, so that starts a fresh Steam install ("Checking for
+# available updates" over the game). Turn it off for the split-screen session.
+unset SDL_ENABLE_STEAM_SCREEN_KEYBOARD
 
 cd "$PARTYDECK_DIR"
 while true; do
