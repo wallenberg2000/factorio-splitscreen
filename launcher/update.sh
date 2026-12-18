@@ -152,13 +152,15 @@ RELEASE_JSON="$(curl -fsSL --connect-timeout 3 --max-time 3 "${CURL_AUTH[@]}" \
     "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null || true)"
 
 if [[ -z "$RELEASE_JSON" ]]; then
-    log "Offline or GitHub unreachable (3s timeout); starting installed version."
+    log "Offline, GitHub unreachable or no access (3s timeout); starting installed version."
+    ensure_partydeck "$CURRENT_LINK/manifest.json"  # PartyDeck is public: still fetch it
     exit 0
 fi
 
 TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 if [[ -z "$TAG" ]]; then
     log "No release tag found; starting installed version."
+    ensure_partydeck "$CURRENT_LINK/manifest.json"
     exit 0
 fi
 
