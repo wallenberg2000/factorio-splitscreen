@@ -1,41 +1,49 @@
 # factorio-splitscreen
 
-Couch co-op Factorio on one Steam Deck with two controllers: two players, one screen split in half, one shared factory.
+Couch co-op Factorio on one Steam Deck: one to three players, each with their own controller, character and part of
+the screen, in one shared factory.
 
 **Status:** planning. Nothing runs yet; the work is tracked as issues on Gitea.
 
-## Why this is not just a mod
+## How it works (planned)
 
-Factorio has no local multiplayer, and the mod API cannot draw a second player's view or read a second controller.
-So split screen has to happen outside the game: run **two Factorio clients** side by side, each in its own window with
-its own controller, both connected to **one local server** on the same Deck. A small companion mod (`couch-coop`) then
-makes that comfortable: players spawn together, UI that fits half a screen, a shared start.
+Factorio has no local multiplayer: one game client is one player, and the mod API cannot add a second player, tell
+two controllers apart or make a second view you can build in. So, like every PC game that got split screen without
+the developer's help (Minecraft Java, Stardew before 1.5, anything run through Nucleus Co-op), each player gets their own
+**Factorio client** in its own window with its own controller. **Player 1's client hosts** the game, and the
+others join it over `127.0.0.1`. There is no extra server process, because in Factorio's lockstep multiplayer every
+client already simulates the whole world. A small companion mod (`couch-coop`) handles a shared start, spawning
+together, and following each other.
 
 ```
-Steam Deck (Gaming Mode shortcut)
- ├─ factorio --start-server   (headless, no window: owns the world and the saves)
- ├─ client 1  ── gamescope window, left half  ── Deck controls / controller 1
- └─ client 2  ── gamescope window, right half ── controller 2
+Steam Deck (Gaming Mode shortcut → PartyDeck)
+ ├─ client 1  --host <save>              gamescope window  ── Deck controls
+ ├─ client 2  --mp-connect 127.0.0.1     gamescope window  ── controller 2
+ └─ client 3  --mp-connect 127.0.0.1     gamescope window  ── controller 3 (docked to a TV only)
 ```
+
+Two players work handheld and docked. Three players need a TV. The research behind this and the comparison of the
+options are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What we build on
 
 - **[PartyDeck](https://github.com/partydeck/partydeck)** (MIT): split-screen launcher for Linux and SteamOS. It runs
-  several game instances in gamescope windows, tiles them, and uses bubblewrap so each instance only sees its own
-  controller and gets its own save and settings folder. It works in Gaming Mode. We will add a Factorio handler for it,
-  and fork it only if the handler system cannot do what we need.
-- **Factorio itself**: `--config` for a separate settings and write-data folder per player, `--start-server` for the
-  local server, `--mp-connect 127.0.0.1` for the clients. Each client needs its own player name.
-
-Nothing existing could simply be forked: there is no Factorio split-screen mod, the Universal Split Screen guide targets
-Factorio 0.17 on Windows, and *Split coop* on the mod portal is a two-team map mod, not split screen.
-Details and open questions: [docs/DESIGN.md](docs/DESIGN.md).
+  game instances in gamescope windows, tiles them, and uses bubblewrap so each instance only sees its own
+  controller and gets its own save and settings folder. It works in Gaming Mode. We add a Factorio handler and fork
+  PartyDeck only if a handler cannot start player 1 differently from the others.
+- **Factorio itself**: `--config` for separate settings and a separate write-data folder per player, `--host` for
+  player 1, and `--mp-connect 127.0.0.1` for the others. Each client needs its own player name.
 
 ## Layout (planned)
 
 | Path | What |
 |---|---|
 | `mod/couch-coop/` | The companion Factorio mod |
-| `launcher/` | Scripts that start the server and both clients (with and without PartyDeck) |
+| `launcher/` | Scripts that start the clients (with and without PartyDeck) |
 | `partydeck/` | The PartyDeck handler for Factorio |
 | `docs/` | Design and the Steam Deck setup guide |
+
+## Repositories
+
+Gitea (`origin`, main): https://<private Gitea>/dr2k/factorio-splitscreen. GitHub mirror (`github`):
+https://github.com/wallenberg2000/factorio-splitscreen (private).
