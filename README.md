@@ -1,7 +1,7 @@
 # factorio-splitscreen
 
-Couch co-op Factorio on one Steam Deck: one to three players, each with their own controller, character and part of
-the screen, in one shared factory.
+Couch co-op Factorio on one Steam Deck docked to a TV: two or three players, each with their own controller,
+character and part of the screen, in one shared factory.
 
 **Status:** planning. Nothing runs yet; the work is tracked as issues on Gitea.
 
@@ -13,17 +13,17 @@ the developer's help (Minecraft Java, Stardew before 1.5, anything run through N
 **Factorio client** in its own window with its own controller. **Player 1's client hosts** the game, and the
 others join it over `127.0.0.1`. There is no extra server process, because in Factorio's lockstep multiplayer every
 client already simulates the whole world. A small companion mod (`couch-coop`) handles a shared start, spawning
-together, and following each other.
+together, following each other, and the host handover.
 
 ```
-Steam Deck (Gaming Mode shortcut → PartyDeck)
- ├─ client 1  --host <save>              gamescope window  ── Deck controls
+Steam Deck docked to a TV (Gaming Mode shortcut → PartyDeck)
+ ├─ client 1  --host <save>              gamescope window  ── controller 1
  ├─ client 2  --mp-connect 127.0.0.1     gamescope window  ── controller 2
- └─ client 3  --mp-connect 127.0.0.1     gamescope window  ── controller 3 (docked to a TV only)
+ └─ client 3  --mp-connect 127.0.0.1     gamescope window  ── controller 3
 ```
 
-Two players work handheld and docked. Three players need a TV. The research behind this and the comparison of the
-options are in [docs/DESIGN.md](docs/DESIGN.md).
+Split screen is played docked to a TV. When player 1 leaves, player 2 takes over as host and the others keep
+playing. The research behind this and the comparison of the options are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What we build on
 

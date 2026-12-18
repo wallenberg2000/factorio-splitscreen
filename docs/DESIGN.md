@@ -1,12 +1,24 @@
 # Design
 
-Goal: one to three people play one Factorio world on one Steam Deck, each with their own controller, character,
-inventory and part of the screen. It starts from Gaming Mode with one shortcut and needs no keyboard.
+Goal: two or three people play one Factorio world on one Steam Deck docked to a TV, each with their own controller,
+character, inventory and part of the screen. It starts from Gaming Mode with one shortcut and needs no keyboard.
 
 **Recommendation (2026-12-18):** one Factorio client per player, tiled by PartyDeck, and **player 1's client hosts
-the game** (`--host`). No separate headless server unless testing shows we need it. Two players work in handheld
-mode and docked. Three players are a docked-to-TV feature. A companion mod (`couch-coop`) makes the shared start
-comfortable. The reasoning follows.
+the game** (`--host`). No separate headless server unless testing shows we need it. When player 1 wants to stop,
+a **host handover** saves the world and lets player 2 take over as host, so the others keep playing. Split screen is
+played docked to a TV only. A companion mod (`couch-coop`) handles the shared start and the handover. The reasoning
+follows.
+
+## Decisions from the user (2026-12-18)
+
+- Factorio is owned on Steam and linked to factorio.com: we use the **standalone Linux build** from factorio.com
+  for every client, not the Steam copy.
+- Split screen is played **only docked to a TV**. Handheld is single player and outside this project. So layouts are
+  for 1920x1080, and all players use external controllers.
+- Controllers: Xbox, PlayStation and 8BitDo pads, including two of the same model. So isolation must work per
+  device, not per vendor/product ID (bubblewrap, not SDL hints).
+- Player 1 leaving should not have to end the game: if possible, the others keep playing (host handover, below).
+  Hosting on one of the Pis was suggested; see "Hosting on a Pi" for why it is an option, not the default.
 
 ## How other games do split screen
 
@@ -99,24 +111,53 @@ players 2 and 3 connect with `--mp-connect 127.0.0.1`.
 | Full simulations, 2 players / 3 players | 2 / 3 | 3 / 4 |
 | Extra RAM | none | about one more game state, without graphics |
 | Player 1 quits | the game ends for everyone (fine on a couch: you quit together) | the others keep playing |
-| Saving on quit | autosave, or the host saves before quitting (to test: does quitting the host save?) | the server saves when it stops |
+| Saving on quit | the handover (below) saves first | the server saves when it stops |
 | Launch | instance 1 gets different arguments than the others | an extra windowless process outside PartyDeck |
+
+### Host handover: player 1 leaves, the others keep playing
+
+Factorio has no host migration, but a save plus a quick reload gets the same result:
+
+1. Player 1 picks "leave" in the couch-coop mod (a shortcut or button).
+2. The mod saves the world under a fixed name (`game.auto_save("couch-handover")`, which is in the 2.x API; to test whether it works in multiplayer, with the host's `/server-save` command as a fallback) into a saves
+   folder all players share.
+3. The launcher sees the save, closes player 1's client, restarts player 2's client with `--host couch-handover`,
+   and reconnects player 3 to it.
+4. Players keep their characters and inventories, because Factorio keys them by player name, and every client has a
+   fixed name.
+
+The cost is a reload of a few seconds to a minute (to measure). Autosave every few minutes also covers a crash or a
+closed window. The headless server is the other way to let players keep playing, but it costs one more full
+simulation for the whole session.
+
+### Hosting on a Pi
+
+Possible since Factorio 2.1: there is an official ARM64 headless build (stable 2.0 had only x86-64), and Wube names
+the Raspberry Pi 5 as a server target. It helps less than it seems:
+
+- **It does not make the Deck any faster.** With lockstep, every client on the Deck still simulates the whole world.
+  The Pi would only add a fourth simulation somewhere else.
+- **The slowest machine sets the game speed.** A Pi 5 is slower than the Deck's CPU, and the media Pi is already busy
+  with other services. In the late game the Pi would slow down everyone.
+- It does give two things: the world keeps running when the Deck is off, and the save lives off the Deck.
+
+So it is an option to test later, not the default. Handover gets the "others keep playing" part without it.
 
 The headless server stays as a fallback. We switch only if issue #1 shows that `--host` cannot be started cleanly
 from a script, or that the game cannot be saved reliably on quit.
 
 ## Comparison for the Deck
 
-Deck: 4 Zen 2 cores (8 threads), 16 GB shared between CPU and GPU, 1280x800 screen. Docked to a TV, usually 1920x1080.
+Deck: 4 Zen 2 cores (8 threads), 16 GB shared between CPU and GPU. Split screen is docked only, usually at 1920x1080.
 
 | | 2 players | 3 players |
 |---|---|---|
 | CPU | 2 full simulations. Fine early and mid game. Late-game bases already strain one Deck ([forum](https://forums.factorio.com/viewtopic.php?p=680198)). | 3 simulations. Early and mid game only, unless measurements say otherwise. |
 | RAM (to measure, #6) | 2 clients with low graphics settings | 3 clients: the tightest limit; low-VRAM mode and lower sprite quality are probably required |
 | FPS | cap each window, e.g. at 30 with gamescope `-r 30` | cap at 30 |
-| Input isolation | PartyDeck bubblewrap, one pad per instance | same, three pads; the Deck's built-in controls are player 1 |
-| Handheld 1280x800 | side by side 640x800 or top/bottom 1280x400. Cramped. Which one is playable is #5. | 3 windows of about 427x800 or 640x400: **not playable**, treated as unsupported |
-| Docked 1920x1080 | 960x1080 each side by side: comfortable | 3 columns of 640x1080, or 2x2 at 960x540 with one free quadrant (#5 decides) |
+| Input isolation | PartyDeck bubblewrap, one external pad per instance | same, three pads |
+| Docked 1920x1080 | 960x1080 side by side, or 1920x540 top and bottom (#5 decides) | 3 columns of 640x1080, or 2x2 at 960x540 with one free quadrant (#5 decides) |
+| Handheld 1280x800 | not supported (user decision); 640x800 would be cramped | not supported; about 427x800 each |
 
 Factorio's simulation speed (UPS) is set by the slowest client. All clients are on the same CPU, so if the Deck
 cannot keep up, the game slows down for everyone together; no one falls behind alone.
@@ -126,7 +167,7 @@ cannot keep up, the game slows down for everyone together; no one falls behind a
 1. **Launcher** (`launcher/`): creates a folder per player on first run (own `config.ini` via `--config`, own
    `write-data`, own `service-username` in `player-data.json`, settings sized for that window). Starts player 1 with
    `--host <latest save>` (or a new map) and players 2-3 with `--mp-connect 127.0.0.1` once the host is listening.
-   The number of players is the number of controllers, from 1 to 3.
+   The number of players is the number of external controllers, 2 or 3. The launcher also does the host handover.
 2. **PartyDeck handler** (`partydeck/`): PartyDeck's handler schema (spec v3, `src/handler.rs`) has one `exec`, one
    `args` string and `pause_between_starts`, but no extra process and no per-instance arguments field. Plan: `exec`
    points at our wrapper script, which reads the instance number (from PartyDeck's variable interpolation or the
@@ -137,6 +178,7 @@ cannot keep up, the game slows down for everyone together; no one falls behind a
    - a shared start (everyone gets the starting items);
    - "jump to / follow" another player, plus an optional small camera widget showing the others (cameras are fine for
      *looking*);
+   - the "leave" action that saves for the host handover;
    - GUI defaults that suit a small window, where the API allows it.
 4. **Setup guide** (`docs/STEAM-DECK.md`).
 
@@ -154,7 +196,7 @@ cannot keep up, the game slows down for everyone together; no one falls behind a
   name? (#3)
 - Does `--host` start cleanly from a script on Linux, respect `--server-settings`, and save when the host quits?
   (#1, #8)
-- Can several clients run from the Steam copy, or do we need the standalone build from factorio.com? PartyDeck
-  normally uses Goldberg for the Steam API. (#1)
-- Which layout is playable for 2 players handheld, and for 2 and 3 players on a 1080p TV? (#5)
+- Does `game.auto_save` exist in 2.x and can the launcher tell when the handover save is finished? How long does the
+  handover reload take? (#10)
+- Which layout is playable for 2 and 3 players on a 1080p TV? (#5)
 - RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save. (#6)
