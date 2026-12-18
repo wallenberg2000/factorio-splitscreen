@@ -104,7 +104,7 @@ Terminal=false
 EOF2
 chmod +x "$DESKTOP_TOKEN_FILE"
 
-# Add both Steam shortcuts (Steam Input off) so Desktop Mode is never needed again.
+# Add the Steam shortcuts (New World split screen, plain Factorio; Steam Input off) so Desktop Mode is never needed again.
 # Steam rewrites its files when it exits, so this only works while Steam is closed.
 STEAM_DONE=no
 if command -v python3 >/dev/null 2>&1; then
@@ -115,6 +115,7 @@ if command -v python3 >/dev/null 2>&1; then
         # Factorio's own tile starts split screen now; the old plain shortcut is not needed.
         python3 "$SC" --remove "Factorio Split-Screen" \
             && python3 "$SC" "$COUCH_HOME/current/launcher/gaming-mode.sh" --name "Factorio Split-Screen (New World)" --options "--new" \
+            && python3 "$SC" "$COUCH_HOME/current/launcher/play-normal.sh" --name "Factorio (Normal)" \
             && python3 "$SC" --factorio-launch-options "$COUCH_HOME/start.sh %command%" \
             && STEAM_DONE=yes
     fi

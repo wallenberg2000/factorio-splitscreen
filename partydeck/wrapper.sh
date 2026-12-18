@@ -158,10 +158,11 @@ while true; do
         GAME_PID=$!
     else
         wait_for_host_log "$HOST_LOG" || true
-        echo "[partydeck-wrapper] Player $PLAYER_IDX connecting to 127.0.0.1 (host=P$CURRENT_HOST)"
+        HOST_PORT="$(host_port_from_log "$HOST_LOG")"
+        echo "[partydeck-wrapper] Player $PLAYER_IDX connecting to 127.0.0.1:$HOST_PORT (host=P$CURRENT_HOST)"
         "$FACTORIO_BIN" \
             --config "$CFG_FILE" \
-            --mp-connect "127.0.0.1:$COUCH_GAME_PORT" &
+            --mp-connect "127.0.0.1:$HOST_PORT" &
         GAME_PID=$!
     fi
 

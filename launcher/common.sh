@@ -202,6 +202,15 @@ EOF
 # Port player 1 hosts the game on (Factorio picks a random one when --host gets none).
 COUCH_GAME_PORT="${COUCH_GAME_PORT:-34197}"
 COUCH_UDP_PORT="${COUCH_UDP_PORT:-34300}"
+# Port the host actually opened, read from its log ("Hosting game at IP ADDR:({0.0.0.0:N})").
+# Factorio ignores --port with --host and picks a random port, so clients must look it up.
+host_port_from_log() {
+    local port
+    port="$(grep -oE 'Hosting game at IP ADDR:\(\{[^}]*:[0-9]+\}\)' "$1" 2>/dev/null \
+        | tail -n 1 | grep -oE '[0-9]+\}\)$' | tr -d '})' || true)"
+    if [[ "$port" =~ ^[0-9]+$ ]]; then echo "$port"; else echo "$COUCH_GAME_PORT"; fi
+}
+
 count_pads() {
     local n=0 ev name vendor props
     # Test hook: tests/session_watch_test.sh fakes the controller count.

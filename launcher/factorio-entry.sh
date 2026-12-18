@@ -26,7 +26,19 @@ fi
 [[ "$pads" =~ ^[0-9]+$ ]] || pads=0
 log "Factorio tile started; $pads controller(s) plugged in."
 
-if (( pads >= 2 )) && [[ -x "$LAUNCHER_DIR/gaming-mode.sh" ]]; then
+# The "Factorio (Normal)" shortcut asks for regular Factorio (marker under 2 minutes old).
+FORCE="$COUCH_HOME/state/force-normal"
+force_normal=0
+if [[ -f "$FORCE" ]]; then
+    t="$(cat "$FORCE" 2>/dev/null)"
+    rm -f "$FORCE"
+    if [[ "$t" =~ ^[0-9]+$ ]] && (( $(date +%s) - t < 120 )); then
+        force_normal=1
+        log "Started from the Factorio (Normal) shortcut."
+    fi
+fi
+
+if (( pads >= 2 && force_normal == 0 )) && [[ -x "$LAUNCHER_DIR/gaming-mode.sh" ]]; then
     log "Starting split screen."
     exec "$LAUNCHER_DIR/gaming-mode.sh"
 fi

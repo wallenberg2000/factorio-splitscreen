@@ -152,6 +152,8 @@ start_session() {
         PIDS[$host_idx]=$!
 
         wait_for_host_ready "$host_log" 30
+        local host_port
+        host_port="$(host_port_from_log "$host_log")"
 
         local p
         for p in "${active_players[@]}"; do
@@ -159,7 +161,7 @@ start_session() {
             echo "[launcher] Connecting Player $p to 127.0.0.1"
             "$FACTORIO_BIN" \
                 --config "$COUCH_PLAYERS_DIR/p${p}/config.ini" \
-                --mp-connect "127.0.0.1:$COUCH_GAME_PORT" &
+                --mp-connect "127.0.0.1:$host_port" &
             PIDS[$p]=$!
         done
     fi
