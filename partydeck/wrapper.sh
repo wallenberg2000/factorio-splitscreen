@@ -69,8 +69,33 @@ NEXT_ACTION_FILE="$COUCH_STATE_DIR/next-action"
 
 echo "[partydeck-wrapper] player=$PLAYER_IDX/$INSTANCE_COUNT tile=${TILE_WIDTH}x${TILE_HEIGHT} profile=$PROFILE_NAME"
 
+# Each running wrapper keeps a marker file so the others know who is still playing.
+# After a host handover the new host is the lowest-numbered player still running (not
+# simply "old host + 1", which breaks when that player has already left).
+ALIVE_FILE="$COUCH_STATE_DIR/alive-p${PLAYER_IDX}"
+if (( PLAYER_IDX == 1 )); then
+    # Player 1 starts first (PartyDeck pauses between starts): clear markers left
+    # behind by a crashed earlier session.
+    rm -f "$COUCH_STATE_DIR"/alive-p*
+fi
+touch "$ALIVE_FILE"
+
+next_host_after() {
+    local old_host="$1"
+    local i
+    for (( i=1; i<=INSTANCE_COUNT; i++ )); do
+        (( i == old_host )) && continue
+        if [[ -f "$COUCH_STATE_DIR/alive-p${i}" ]]; then
+            printf '%s\n' "$i"
+            return 0
+        fi
+    done
+    printf '%s\n' "$PLAYER_IDX"
+}
+
 GAME_PID=""
 cleanup() {
+    rm -f "$ALIVE_FILE"
     if [[ -n "$GAME_PID" ]] && kill -0 "$GAME_PID" 2>/dev/null; then
         kill "$GAME_PID" 2>/dev/null || true
         wait "$GAME_PID" 2>/dev/null || true
@@ -93,6 +118,8 @@ wait_for_host_log() {
 
 CURRENT_HOST=1
 IS_HANDOVER=0
+OLD_HOST=""
+HANDOVER_SIG_MTIME=0
 
 while true; do
     HOST_OUT="$COUCH_PLAYERS_DIR/p${CURRENT_HOST}/data/script-output"
@@ -103,7 +130,7 @@ while true; do
     if (( PLAYER_IDX == CURRENT_HOST )); then
         rm -f "$HANDOVER_SIG" "$QUIT_SIG" "$HOST_LOG"
         if (( IS_HANDOVER == 1 )); then
-            SAVE_FILE="$(resolve_save handover)"
+            SAVE_FILE="$(resolve_save handover "$OLD_HOST" "$HANDOVER_SIG_MTIME")"
         else
             ACTION="${COUCH_ACTION:-continue}"
             if [[ -f "$NEXT_ACTION_FILE" ]]; then
@@ -149,7 +176,7 @@ while true; do
             if (( leaving_idx != CURRENT_HOST )); then
                 if (( PLAYER_IDX == leaving_idx )); then
                     echo "[partydeck-wrapper] Non-host Player $PLAYER_IDX leaving cleanly."
-                    rm -f "$HANDOVER_SIG"
+                    rm -f "$ALIVE_FILE" "$HANDOVER_SIG"
                     kill "$GAME_PID" 2>/dev/null || true
                     wait "$GAME_PID" 2>/dev/null || true
                     GAME_PID=""
@@ -161,6 +188,7 @@ while true; do
 
             echo "[partydeck-wrapper] Host handover signal seen by Player $PLAYER_IDX (host=P$CURRENT_HOST)."
             HANDOVER_TRIGGERED=1
+            HANDOVER_SIG_MTIME="$(file_mtime "$HANDOVER_SIG")"
             # Brief pause so all sibling wrappers observe the signal before the next host clears it
             sleep 1
             kill "$GAME_PID" 2>/dev/null || true
@@ -181,9 +209,12 @@ while true; do
             echo "[partydeck-wrapper] Departing host Player $PLAYER_IDX exiting after handover save."
             exit 0
         fi
-        CURRENT_HOST=$(( CURRENT_HOST + 1 ))
+        OLD_HOST="$CURRENT_HOST"
+        CURRENT_HOST="$(next_host_after "$OLD_HOST")"
         IS_HANDOVER=1
-        # Wait briefly for departing host to sync save and release UDP port 34197
+        # Wait briefly for the departing host to release UDP port 34197. The new host
+        # loads the departing host's own handover save (resolve_save handover), so it
+        # does not depend on the copy into the shared saves folder being finished.
         sleep 1.5
         continue
     fi

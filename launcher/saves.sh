@@ -10,9 +10,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/common.sh"
 
-# Return the newest valid save (.zip, excluding .tmp.zip) in $COUCH_SAVES_DIR.
-# Picks up manual saves, autosaves (_autosave*.zip), handover saves (_autosave-couch-handover.zip),
-# and clean-quit saves (_autosave-couch-quit.zip) automatically.
+file_mtime() {
+    stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null || echo 0
+}
+
+# Return the newest valid save (.zip, excluding .tmp.zip) in $COUCH_SAVES_DIR *and* in
+# every player's own saves/ folder. A host's autosaves only reach $COUCH_SAVES_DIR on a
+# clean exit; after a crash or a dead battery they are still in players/pN/data/saves/,
+# and Continue must not fall back to an older world.
 latest_save() {
     mkdir -p "$COUCH_SAVES_DIR"
     local newest=""
@@ -20,10 +25,10 @@ latest_save() {
     local f mtime
 
     shopt -s nullglob
-    for f in "$COUCH_SAVES_DIR"/*.zip; do
+    for f in "$COUCH_SAVES_DIR"/*.zip "$COUCH_PLAYERS_DIR"/p*/data/saves/*.zip; do
         [[ "$f" == *.tmp.zip ]] && continue
-        mtime="$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null || echo 0)"
-        if (( mtime >= newest_mtime )); then
+        mtime="$(file_mtime "$f")"
+        if (( mtime > newest_mtime )); then
             newest_mtime="$mtime"
             newest="$f"
         fi
@@ -55,9 +60,10 @@ create_new_world() {
 }
 
 # Resolve which save to host:
-# - "continue": newest save in $COUCH_SAVES_DIR, or create a new world if none exists yet.
+# - "continue": newest save in $COUCH_SAVES_DIR or any player's saves/ folder, or a new world if none exists.
 # - "new": always create a fresh world.
-# - "handover": use _autosave-couch-handover.zip if present, else fall back to latest_save.
+# - "handover <old_host> <signal_mtime>": the departing host's own handover save (see
+#   handover_save), else latest_save.
 resolve_save() {
     local action="${1:-continue}"
 
@@ -66,12 +72,7 @@ resolve_save() {
             create_new_world
             ;;
         handover)
-            local hs="$COUCH_SAVES_DIR/_autosave-couch-handover.zip"
-            if [[ -f "$hs" ]]; then
-                printf '%s\n' "$hs"
-            else
-                latest_save || create_new_world
-            fi
+            handover_save "${2:-}" "${3:-0}" || latest_save || create_new_world
             ;;
         continue)
             latest_save || create_new_world
@@ -81,6 +82,43 @@ resolve_save() {
             return 1
             ;;
     esac
+}
+
+# Find the handover save written for *this* handover.
+#   $1 old_host:     index of the departing host (its saves/ folder is checked first)
+#   $2 signal_mtime: mtime of couch-handover-ready.txt (epoch seconds), 0 if unknown
+# couch-coop writes the signal file one tick after game.auto_save() has finished, so
+# the matching save exists, complete, the moment the signal exists, and its mtime is at
+# most a few seconds older than the signal's. Anything older than MAX_AGE seconds
+# before the signal is a leftover from an earlier session and is ignored. We read the
+# departing host's file directly instead of waiting for sync_host_saves_to_canonical,
+# which may still be copying it.
+handover_save() {
+    local old_host="${1:-}"
+    local signal_mtime="${2:-0}"
+    local max_age=120
+    local name="_autosave-couch-handover.zip"
+    local candidates=()
+    local f i
+
+    [[ -n "$old_host" ]] && candidates+=("$COUCH_PLAYERS_DIR/p${old_host}/data/saves/$name")
+    for (( i=1; i<=3; i++ )); do
+        [[ "$i" == "$old_host" ]] && continue
+        candidates+=("$COUCH_PLAYERS_DIR/p${i}/data/saves/$name")
+    done
+    candidates+=("$COUCH_SAVES_DIR/$name")
+
+    for f in "${candidates[@]}"; do
+        [[ -f "$f" ]] || continue
+        if (( signal_mtime > 0 && $(file_mtime "$f") < signal_mtime - max_age )); then
+            echo "[saves] Ignoring stale handover save $f" >&2
+            continue
+        fi
+        printf '%s\n' "$f"
+        return 0
+    done
+    echo "[saves] No fresh handover save found; using the newest save instead." >&2
+    return 1
 }
 
 # Copy the host player's newest save(s) (handover, quit, or latest autosave)
@@ -126,7 +164,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         latest)   latest_save ;;
         new)      create_new_world ;;
         continue) resolve_save continue ;;
-        handover) resolve_save handover ;;
+        handover) resolve_save handover "${2:-}" "${3:-0}" ;;
         *)
             echo "Usage: $0 [latest|new|continue|handover]" >&2
             exit 1

@@ -187,6 +187,7 @@ while (( ${#ACTIVE_PLAYERS[@]} > 0 )); do
     start_session "$CURRENT_HOST" "$CURRENT_SAVE" "${ACTIVE_PLAYERS[@]}"
 
     HANDOVER_REQUESTED=0
+    HANDOVER_SIG_MTIME=0
     QUIT_REQUESTED=0
 
     # Supervise session: watch host process + handover/quit signal files
@@ -219,6 +220,7 @@ while (( ${#ACTIVE_PLAYERS[@]} > 0 )); do
                 continue
             fi
             echo "[launcher] Host handover signal received from Player $CURRENT_HOST."
+            HANDOVER_SIG_MTIME="$(file_mtime "$local_out/couch-handover-ready.txt")"
             HANDOVER_REQUESTED=1
             break
         fi
@@ -266,8 +268,9 @@ while (( ${#ACTIVE_PLAYERS[@]} > 0 )); do
             break
         fi
 
+        OLD_HOST="$CURRENT_HOST"
         CURRENT_HOST="${ACTIVE_PLAYERS[0]}"
-        CURRENT_SAVE="$(resolve_save handover)"
+        CURRENT_SAVE="$(resolve_save handover "$OLD_HOST" "$HANDOVER_SIG_MTIME")"
         echo "[launcher] Handing over host to Player $CURRENT_HOST with $CURRENT_SAVE"
         continue
     fi

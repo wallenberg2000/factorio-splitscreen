@@ -328,11 +328,18 @@ once by hand and updated through the game's own built-in updater.
      `game.auto_save("couch-handover")` (verified blocking in multiplayer on Factorio 2.1.25: writes
      `_autosave-couch-handover.zip` in ~50 ms on a fresh map), then writes a next-tick signal file via
      `helpers.write_file(...)` which only runs after the save is flushed to disk. The launcher watches for that
-     signal and closes/hands over cleanly with zero race condition.
+     signal and closes/hands over cleanly.
+- **Which save the new host loads (Claude's fix, 2026-12-18):** The new host loads the departing host's own
+  `players/pN/data/saves/_autosave-couch-handover.zip`. That file is complete as soon as the signal exists. Before
+  the fix, the new host loaded the shared copy, and could get there before the copy was finished. A handover save
+  more than 2 minutes older than the signal file is a leftover from an earlier session and is skipped. Then the
+  newest save is used. The new host is the lowest-numbered player still running (`state/alive-pN` markers), not
+  simply "player 2", so it still works when player 2 has already left. Tests: `launcher/tests/saves_test.sh`.
 - **Continue vs New map (`launcher/saves.sh`):**
-  - **Continue (default):** Picks the newest `.zip` in `~/factorio-splitscreen/saves/` (excluding `*.tmp.zip`), so
-    manual saves, regular autosaves, clean-quit saves, and handover saves are all picked up automatically. If no
-    save exists yet, it creates one automatically.
+  - **Continue (default):** Picks the newest `.zip` in `~/factorio-splitscreen/saves/` **and in every player's
+    `saves/` folder** (excluding `*.tmp.zip`), so manual saves, autosaves, clean-quit and handover saves are all
+    picked up. After a crash or a dead battery, the host's latest autosave has not been copied to the shared folder
+    yet, and it is still found. If no save exists yet, a new world is created.
   - **New world (`--new`):** Creates `world-YYYYMMDD-HHMMSS.zip` via `factorio --create` without overwriting older
     worlds. Controller-only flow: the Gaming Mode shortcut defaults to Continue, with an optional "New World"
     shortcut or menu option.

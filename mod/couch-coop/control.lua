@@ -21,6 +21,7 @@ local CAM_FRAME_NAME = "couch_coop_cam_frame"
 local function ensure_storage()
   storage.given_starter = storage.given_starter or {}
   storage.pending_signal = storage.pending_signal or nil
+  storage.pending_starter = storage.pending_starter or {}
 end
 
 local function find_host_or_anchor(exclude_index)
@@ -229,7 +230,10 @@ script.on_event(defines.events.on_player_created, function(event)
     end
   end
 
-  give_starter_items(player)
+  -- The scenario script (freeplay) handles on_player_created after all mods and
+  -- inserts its own created_items then. Top up one tick later, so we only add what
+  -- the scenario did not give, instead of giving everything twice.
+  storage.pending_starter[player.index] = game.tick + 1
   build_gui(player)
 end)
 
@@ -281,6 +285,17 @@ end)
 
 script.on_event(defines.events.on_tick, function(event)
   ensure_storage()
+  if next(storage.pending_starter) then
+    for player_index, due in pairs(storage.pending_starter) do
+      if event.tick >= due then
+        storage.pending_starter[player_index] = nil
+        local player = game.get_player(player_index)
+        if player and player.valid then
+          give_starter_items(player)
+        end
+      end
+    end
+  end
   if storage.pending_signal and event.tick >= storage.pending_signal.tick then
     local sig = storage.pending_signal
     storage.pending_signal = nil
