@@ -1,0 +1,20 @@
+{
+  "name": "Factorio Couch Co-op",
+  "author": "factorio-splitscreen",
+  "version": "0.1.0",
+  "info": "2-3 player seamless borderless split-screen Factorio (player 1 hosts, players 2-3 join over localhost). Disable Steam Input for this shortcut in Gaming Mode.",
+  "spec_ver": 3,
+  "path_gameroot": "",
+  "runtime": "sniper",
+  "exec": "wrapper.sh",
+  "args": "$INSTANCENUM $INSTANCECOUNT $WIDTH $HEIGHT $PROFILE $GAMEDIR",
+  "env": "COUCH_FULLSCREEN=true",
+  "sdl2_override": "No",
+  "pause_between_starts": 6.0,
+  "use_mangohud": false,
+  "use_goldberg": true,
+  "ps_xinput": true,
+  "steam_appid": 427520,
+  "game_null_paths": [],
+  "overrides": {}
+}

@@ -1,0 +1,360 @@
+-- Couch Co-op companion mod (Factorio 2.1, base game)
+-- Features (#7, #10):
+--   1. Spawn players 2 & 3 next to player 1.
+--   2. Shared start: top up missing starter items without duplicating Freeplay's created_items.
+--   3. Compact controller-friendly HUD bar: Jump to teammate, optional small camera
+--      (following target.character via cam.entity), Leave (host handover or non-host exit),
+--      and Save & Quit.
+--   4. Race-free handover / quit save signaling via blocking game.auto_save() +
+--      next-tick helpers.write_file() carrying the leaving player_index.
+
+local STARTER_ITEMS = {
+  { name = "iron-plate", count = 8 },
+  { name = "burner-mining-drill", count = 1 },
+  { name = "stone-furnace", count = 1 },
+  { name = "wood", count = 1 }
+}
+
+local GUI_ROOT_NAME = "couch_coop_bar"
+local CAM_FRAME_NAME = "couch_coop_cam_frame"
+
+local function ensure_storage()
+  storage.given_starter = storage.given_starter or {}
+  storage.pending_signal = storage.pending_signal or nil
+  storage.pending_starter = storage.pending_starter or {}
+end
+
+local function find_host_or_anchor(exclude_index)
+  local p1 = game.get_player(1)
+  if p1 and p1.valid and p1.index ~= exclude_index and p1.character then
+    return p1
+  end
+  for _, p in pairs(game.connected_players) do
+    if p.valid and p.index ~= exclude_index and p.character then
+      return p
+    end
+  end
+  return nil
+end
+
+local function find_next_teammate(player, current_target_idx)
+  local candidates = {}
+  for _, p in pairs(game.connected_players) do
+    if p.valid and p.index ~= player.index and p.character then
+      candidates[#candidates + 1] = p
+    end
+  end
+  if #candidates == 0 then
+    return nil
+  end
+  table.sort(candidates, function(a, b) return a.index < b.index end)
+  if current_target_idx then
+    for _, p in ipairs(candidates) do
+      if p.index > current_target_idx then
+        return p
+      end
+    end
+  end
+  return candidates[1]
+end
+
+local function teleport_next_to(player, target)
+  if not (player and player.valid and target and target.valid) then
+    return false
+  end
+  if player.controller_type == defines.controllers.cutscene then
+    player.exit_cutscene()
+  end
+  local surface = target.surface
+  local pos = surface.find_non_colliding_position("character", target.position, 12, 0.5)
+  if not pos then
+    pos = { x = target.position.x + 2, y = target.position.y }
+  end
+  return player.teleport(pos, surface)
+end
+
+local function give_starter_items(player)
+  ensure_storage()
+  if storage.given_starter[player.index] then
+    return
+  end
+  if not settings.global["couch-coop-shared-start"].value then
+    storage.given_starter[player.index] = true
+    return
+  end
+  -- Top up only missing items so Freeplay's own created_items are never duplicated.
+  for _, item in ipairs(STARTER_ITEMS) do
+    if prototypes.item[item.name] then
+      local have = player.get_item_count(item.name)
+      if have < item.count then
+        player.insert{ name = item.name, count = item.count - have }
+      end
+    end
+  end
+  storage.given_starter[player.index] = true
+end
+
+local function build_gui(player)
+  if not (player and player.valid) then return end
+  local top = player.gui.top
+  if top[GUI_ROOT_NAME] then
+    top[GUI_ROOT_NAME].destroy()
+  end
+
+  local frame = top.add{
+    type = "frame",
+    name = GUI_ROOT_NAME,
+    direction = "horizontal"
+  }
+  local flow = frame.add{
+    type = "flow",
+    name = "couch_coop_flow",
+    direction = "horizontal"
+  }
+
+  flow.add{
+    type = "button",
+    name = "couch_coop_jump",
+    caption = { "couch-coop.btn-jump" },
+    tooltip = { "couch-coop.btn-jump-tooltip" }
+  }
+
+  local cam_enabled = settings.get_player_settings(player)["couch-coop-enable-camera"].value
+  if cam_enabled then
+    flow.add{
+      type = "button",
+      name = "couch_coop_cam",
+      caption = { "couch-coop.btn-cam" },
+      tooltip = { "couch-coop.btn-cam-tooltip" }
+    }
+  end
+
+  flow.add{
+    type = "button",
+    name = "couch_coop_handover",
+    caption = { "couch-coop.btn-handover" },
+    tooltip = { "couch-coop.btn-handover-tooltip" }
+  }
+
+  flow.add{
+    type = "button",
+    name = "couch_coop_quit",
+    caption = { "couch-coop.btn-quit" },
+    tooltip = { "couch-coop.btn-quit-tooltip" }
+  }
+end
+
+local function toggle_camera(player)
+  ensure_storage()
+  local left = player.gui.left
+  if left[CAM_FRAME_NAME] then
+    left[CAM_FRAME_NAME].destroy()
+    return false
+  end
+
+  local target = find_next_teammate(player, nil)
+  if not (target and target.character) then
+    player.print({ "couch-coop.msg-no-target" })
+    return false
+  end
+
+  local frame = left.add{
+    type = "frame",
+    name = CAM_FRAME_NAME,
+    caption = target.name,
+    direction = "vertical"
+  }
+  local cam = frame.add{
+    type = "camera",
+    name = "couch_coop_cam_widget",
+    position = target.position,
+    surface_index = target.surface.index,
+    zoom = 0.5
+  }
+  cam.entity = target.character
+  cam.style.width = 160
+  cam.style.height = 120
+  return true
+end
+
+local function trigger_save_and_signal(save_suffix, signal_file, message_key, player_index)
+  ensure_storage()
+  game.print({ message_key })
+  game.auto_save(save_suffix)
+  -- game.auto_save is blocking; scheduling helpers.write_file for the next tick
+  -- guarantees the launcher only sees the signal file after the .zip is flushed.
+  storage.pending_signal = {
+    file = signal_file,
+    tick = game.tick + 1,
+    save = "_autosave-" .. save_suffix .. ".zip",
+    player_index = player_index or 1
+  }
+end
+
+local function handle_jump(player)
+  local target = find_next_teammate(player, nil)
+  if not target then
+    player.print({ "couch-coop.msg-no-target" })
+    return false
+  end
+  local ok = teleport_next_to(player, target)
+  if ok then
+    player.print({ "couch-coop.msg-jumped", target.name })
+  end
+  return ok
+end
+
+script.on_init(function()
+  ensure_storage()
+  for _, player in pairs(game.players) do
+    build_gui(player)
+  end
+end)
+
+script.on_configuration_changed(function()
+  ensure_storage()
+  for _, player in pairs(game.players) do
+    build_gui(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_created, function(event)
+  ensure_storage()
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+
+  if player.index > 1 then
+    local anchor = find_host_or_anchor(player.index)
+    if anchor then
+      teleport_next_to(player, anchor)
+    end
+  end
+
+  -- The scenario script (freeplay) handles on_player_created after all mods and
+  -- inserts its own created_items then. Top up one tick later, so we only add what
+  -- the scenario did not give, instead of giving everything twice.
+  storage.pending_starter[player.index] = game.tick + 1
+  build_gui(player)
+end)
+
+script.on_event(defines.events.on_player_joined_game, function(event)
+  local player = game.get_player(event.player_index)
+  if player and player.valid then
+    build_gui(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_left_game, function(event)
+  -- Clean up any teammate camera widgets whose target disconnected
+  for _, player in pairs(game.connected_players) do
+    local frame = player.gui.left[CAM_FRAME_NAME]
+    if frame then
+      local cam = frame["couch_coop_cam_widget"]
+      if not (cam and cam.valid and cam.entity and cam.entity.valid) then
+        frame.destroy()
+      end
+    end
+  end
+end)
+
+script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
+  if event.setting == "couch-coop-enable-camera" and event.player_index then
+    local player = game.get_player(event.player_index)
+    if player and player.valid then
+      build_gui(player)
+    end
+  end
+end)
+
+script.on_event(defines.events.on_gui_click, function(event)
+  local name = event.element and event.element.name
+  if not name then return end
+  local player = game.get_player(event.player_index)
+  if not (player and player.valid) then return end
+
+  if name == "couch_coop_jump" then
+    handle_jump(player)
+  elseif name == "couch_coop_cam" then
+    toggle_camera(player)
+  elseif name == "couch_coop_handover" then
+    trigger_save_and_signal("couch-handover", "couch-handover-ready.txt", "couch-coop.msg-handover-saving", player.index)
+  elseif name == "couch_coop_quit" then
+    trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", player.index)
+  end
+end)
+
+script.on_event(defines.events.on_tick, function(event)
+  ensure_storage()
+  if next(storage.pending_starter) then
+    for player_index, due in pairs(storage.pending_starter) do
+      if event.tick >= due then
+        storage.pending_starter[player_index] = nil
+        local player = game.get_player(player_index)
+        if player and player.valid then
+          give_starter_items(player)
+        end
+      end
+    end
+  end
+  if storage.pending_signal and event.tick >= storage.pending_signal.tick then
+    local sig = storage.pending_signal
+    storage.pending_signal = nil
+    local body = "save=" .. sig.save
+      .. "\ntick=" .. tostring(event.tick)
+      .. "\nplayer_index=" .. tostring(sig.player_index) .. "\n"
+    helpers.write_file(sig.file, body, false)
+  end
+end)
+
+-- Console commands (carry caller's player_index so non-host leave never drops the host)
+commands.add_command("couch-jump", "Teleport next to another connected player", function(cmd)
+  local player = cmd.player_index and game.get_player(cmd.player_index)
+  if player then handle_jump(player) end
+end)
+
+commands.add_command("couch-handover", "Save world and leave (handover if host, close client if non-host)", function(cmd)
+  local idx = cmd.player_index or 1
+  trigger_save_and_signal("couch-handover", "couch-handover-ready.txt", "couch-coop.msg-handover-saving", idx)
+end)
+
+commands.add_command("couch-quit", "Save world and cleanly close all clients", function(cmd)
+  local idx = cmd.player_index or 1
+  trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", idx)
+end)
+
+-- Remote interface for automated tests
+remote.add_interface("couch_coop", {
+  build_gui = function(player_index)
+    local p = game.get_player(player_index)
+    if not p then return false end
+    build_gui(p)
+    return p.gui.top[GUI_ROOT_NAME] ~= nil
+  end,
+  give_starter_items = function(player_index)
+    local p = game.get_player(player_index)
+    if not p then return false end
+    give_starter_items(p)
+    return true
+  end,
+  teleport_next_to = function(player_index, target_index)
+    local p = game.get_player(player_index)
+    local t = game.get_player(target_index)
+    return teleport_next_to(p, t)
+  end,
+  jump = function(player_index)
+    local p = game.get_player(player_index)
+    return p and handle_jump(p) or false
+  end,
+  toggle_camera = function(player_index)
+    local p = game.get_player(player_index)
+    return p and toggle_camera(p) or false
+  end,
+  trigger_handover = function(player_index)
+    trigger_save_and_signal("couch-handover", "couch-handover-ready.txt", "couch-coop.msg-handover-saving", player_index or 1)
+    return true
+  end,
+  trigger_quit = function(player_index)
+    trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", player_index or 1)
+    return true
+  end
+})

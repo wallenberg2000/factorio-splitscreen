@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Single Gaming Mode shortcut entrypoint (#4).
+# Added as a non-Steam game in Steam (with Steam Input DISABLED).
+#
+# Flow:
+#   1. Pull latest release if online (3s timeout, silent offline fallback via update.sh).
+#   2. Sync bundled couch-coop mod and PartyDeck Factorio handler.
+#   3. Start PartyDeck in Gaming Mode (seamless borderless gamescope + KWin tiling).
+
+set -euo pipefail
+
+export COUCH_HOME="${COUCH_HOME:-$HOME/factorio-splitscreen}"
+CURRENT_DIR="$COUCH_HOME/current"
+
+# Optional --new flag: tell Player 1's wrapper to create a fresh world on this launch (one-shot).
+mkdir -p "$COUCH_HOME/state"
+if [[ "${1:-}" == "--new" ]]; then
+    printf 'new\n' > "$COUCH_HOME/state/next-action"
+else
+    rm -f "$COUCH_HOME/state/next-action"
+fi
+
+# 1. Auto-update (never blocks launch if offline or if GitHub fails)
+if [[ -x "$CURRENT_DIR/launcher/update.sh" ]]; then
+    "$CURRENT_DIR/launcher/update.sh" || true
+elif [[ -x "$COUCH_HOME/launcher/update.sh" ]]; then
+    "$COUCH_HOME/launcher/update.sh" || true
+fi
+
+# Re-resolve current directory after potential update
+if [[ -d "$CURRENT_DIR/launcher" ]]; then
+    ROOT_DIR="$CURRENT_DIR"
+else
+    ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fi
+
+# shellcheck disable=SC1091
+source "$ROOT_DIR/launcher/common.sh"
+
+mkdir -p "$COUCH_MODS_DIR" "$COUCH_SAVES_DIR" "$COUCH_STATE_DIR"
+
+# 2. Sync companion mod so all players have the latest couch-coop
+if [[ -d "$ROOT_DIR/mod/couch-coop" ]]; then
+    rm -rf "$COUCH_MODS_DIR/couch-coop"
+    cp -r "$ROOT_DIR/mod/couch-coop" "$COUCH_MODS_DIR/couch-coop"
+fi
+
+# 3. Sync PartyDeck Factorio handler into PartyDeck's handlers folder
+PARTYDECK_HANDLERS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/partydeck/handlers/factorio-splitscreen"
+mkdir -p "$PARTYDECK_HANDLERS_DIR"
+cp "$ROOT_DIR/partydeck/handler.json" "$PARTYDECK_HANDLERS_DIR/handler.json"
+cp "$ROOT_DIR/partydeck/wrapper.sh" "$PARTYDECK_HANDLERS_DIR/wrapper.sh"
+chmod +x "$PARTYDECK_HANDLERS_DIR/wrapper.sh"
+
+# Point handler's path_gameroot to $PARTYDECK_HANDLERS_DIR (which contains wrapper.sh),
+# because PartyDeck resolves exec as gamedir.join(exec). wrapper.sh discovers Factorio
+# itself via find_factorio_bin; Goldberg (use_goldberg=true) binds sdk32/sdk64 via
+# PATH_STEAM and does not depend on path_gameroot.
+if command -v python3 >/dev/null 2>&1; then
+    python3 - "$PARTYDECK_HANDLERS_DIR/handler.json" "$PARTYDECK_HANDLERS_DIR" <<'PY'
+import json, sys
+p, root = sys.argv[1], sys.argv[2]
+with open(p, "r", encoding="utf-8") as f:
+    data = json.load(f)
+data["path_gameroot"] = root
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PY
+fi
+
+# 4. Launch PartyDeck (Gaming Mode wrapper if installed, else AppImage)
+PARTYDECK_BIN="$COUCH_HOME/partydeck/GamingModeLauncher.sh"
+PARTYDECK_APPIMAGE="$COUCH_HOME/partydeck/PartyDeck.AppImage"
+
+if [[ -x "$PARTYDECK_BIN" ]]; then
+    exec "$PARTYDECK_BIN"
+elif [[ -x "$PARTYDECK_APPIMAGE" ]]; then
+    exec "$PARTYDECK_APPIMAGE"
+else
+    echo "ERROR: PartyDeck not found in $COUCH_HOME/partydeck/." >&2
+    echo "Run install.sh in Desktop Mode to download PartyDeck." >&2
+    exit 1
+fi

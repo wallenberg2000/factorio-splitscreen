@@ -14,8 +14,11 @@ follows.
 - Factorio is owned on Steam and linked to factorio.com. First plan was the standalone build from factorio.com.
   Revised the same day after the update wish: prefer the **Steam install's binary**, so Steam keeps Factorio up to
   date, with the standalone build as fallback (see "Updates").
-- Split screen is played **only docked to a TV**. Handheld is single player and outside this project. So layouts are
-  for 1920x1080, and all players use external controllers.
+- Split screen is played **only docked to a 4K TV (3840x2160)** (user decision 2026-12-18). Handheld is single player
+  and outside this project, and all players use external controllers.
+- **Seamless borderless windows (no borders, cannot be broken in settings):** Each client must fill its tile
+  edge-to-edge with zero window borders or titlebars, and changing settings inside Factorio must not be able to break
+  the borders or layout.
 - Controllers: Xbox, PlayStation and 8BitDo pads, including two of the same model. So isolation must work per
   device, not per vendor/product ID (bubblewrap, not SDL hints).
 - Player 1 leaving should not have to end the game: if possible, the others keep playing (host handover, below).
@@ -171,11 +174,66 @@ Deck: 4 Zen 2 cores (8 threads), 16 GB shared between CPU and GPU. Split screen 
 | RAM (to measure, #6) | 2 clients with low graphics settings | 3 clients: the tightest limit; low-VRAM mode and lower sprite quality are probably required |
 | FPS | cap each window, e.g. at 30 with gamescope `-r 30` | cap at 30 |
 | Input isolation | PartyDeck bubblewrap, one external pad per instance | same, three pads |
-| Docked 1920x1080 | 960x1080 side by side, or 1920x540 top and bottom (#5 decides) | 3 columns of 640x1080, or 2x2 at 960x540 with one free quadrant (#5 decides) |
+| Docked 1920x1080 | **Default:** 1920x540 top/bottom at 100% UI scale (optional: 960x1080 side by side at 75% UI scale) | **Default:** PartyDeck's 1+2 split — player 1 on top at 1920x540 (100% UI scale), players 2 & 3 on the bottom at 960x540 each (75% UI scale) |
 | Handheld 1280x800 | not supported (user decision); 640x800 would be cramped | not supported; about 427x800 each |
 
 Factorio's simulation speed (UPS) is set by the slowest client. All clients are on the same CPU, so if the Deck
 cannot keep up, the game slows down for everyone together; no one falls behind alone.
+
+### Screen layouts on a 1080p TV (measured on Factorio 2.1.25, controller mode)
+
+Tested windowed with `--config` pointing at `.testenv/` and `input-method=game-controller`, checking HUD,
+entity tooltips, Character/Crafting GUI, and Remote view / Map across all candidate sizes:
+
+- **Minimum window size:** Factorio 2.1.25 accepts `1920x540`, `960x1080`, `960x540`, and `640x1080` without
+  clamping (even a `500x400` probe is accepted).
+- **Controller-mode HUD:** In `game-controller` mode there is no wide bottom keyboard quickbar — only the compact
+  weapon/armor block at bottom-left and the radial quick panel (`LT + ...`). The real width constraint is the
+  Character/Crafting screen (`~1245 px` wide at 100% UI scale) and the right sidebar (research prompt, minimap,
+  entity tooltip, `~260 px` wide at 100% scale).
+- **PartyDeck's built-in tiling:** Both `res/splitscreen_kwin.js` (horizontal) and `res/splitscreen_kwin_vertical.js`
+  (vertical) tile 3 instances the same way: **player 1 gets the full top half (`1920x540`) and players 2 & 3 get the
+  two bottom quadrants (`960x540` each)**. There is no wasted fourth quadrant and no custom KWin script needed.
+  Both scripts also hook `workspace.windowRemoved.connect(gamescopeSplitscreenDelayed)`, which should re-tile the
+  remaining players after a host handover closes player 1's window (**to verify on the Deck**).
+
+| Window | UI scale that fits | Main GUI (Character/Crafting) | Map / HUD / Tooltips | Verdict |
+|---|---|---|---|---|
+| `1920x540` | **100%** | Fits completely with margins | Right sidebar is ~14% of width; tall entity tooltips scroll inside sidebar (fit without scroll at 75%) | **2p default** & **3p player 1** — full native 1080p readability from the couch |
+| `960x1080` | **75%** (100% clips right Character panel) | Fits cleanly at 75% | Entity tooltips fit without scrolling; taller viewport | Viable **2p optional** vertical split (`splitscreen_kwin_vertical.js`) |
+| `960x540` | **75%** (100% clips right Character panel) | Fits cleanly at 75% | 16:9 aspect ratio; Remote view, minimap and entity tooltip all fit cleanly | **3p players 2 & 3** (PartyDeck bottom quadrants) |
+| `640x1080` | **50%** (100% cuts Crafting in half; HUD sidebar eats ~40% width) | Only fits at 50% scale | Text and icons are half size — unreadable from a couch; not in PartyDeck's KWin scripts | **Rejected** |
+
+- **2 players default:** **Top/bottom `1920x540` at 100% UI scale** (PartyDeck default `splitscreen_kwin.js`).
+  Players keep native 1080p text size from the couch. Side-by-side `960x1080` at 75% UI scale stays a clean option.
+- **3 players default:** **PartyDeck's native 1+2 layout** — player 1 (host) at `1920x540` (100% UI scale) on top,
+  players 2 and 3 at `960x540` (75% UI scale) on the bottom. Uses 100% of the TV with zero PartyDeck changes, and
+  avoids both the unreadable 50% scale of `640x1080` columns and the wasted quadrant of a 2x2 grid.
+
+#### 4K TV (3840x2160) & seamless borderless lock (user decision 2026-12-18)
+
+- **4K TV output:** On a 4K TV, running the Deck's docked output at 4K gives PartyDeck's 1+2 split `3840x1080` (P1)
+  and two `1920x1080` quadrants (P2/P3), where all 3 players can run at 100%+ UI scale. However, rendering 2–3 native
+  4K-scaled Factorio clients may strain the Deck's GPU/VRAM (#6), so the recommended default is **1080p internal
+  render upscaled cleanly to 4K by gamescope/SteamOS** (giving the exact 1080p layout above with 1080p GPU cost),
+  with native 4K tiles (`3840x1080` / `1920x1080`, 100% UI scale for all 3) as an option if #6 shows the Deck handles
+  it.
+- **Seamless, borderless, tamper-proof windows:**
+  1. PartyDeck's KWin script sets `noBorder = true` and tiles every gamescope window flush edge-to-edge (`0.0`, `0.5`,
+     `1.0`) with zero gaps or titlebars.
+  2. Inside each gamescope container, Factorio runs fullscreen (`full-screen=true`), so Factorio itself has no window
+     decorations and cannot escape or resize its tile.
+  3. On **every launch**, the launcher re-enforces `full-screen=true`, `input-method=game-controller`, and the
+     per-player `custom-ui-scale` / `automatic-ui-scale=false` in each player's `config.ini` before starting Factorio.
+     Even if a player toggles fullscreen or resolution inside Factorio's settings menu, gamescope confines the window
+     during the session and the launcher resets `config.ini` cleanly on the next start.
+
+Screenshots (all captured in Factorio 2.1.25 controller mode):
+
+- `1920x540` at 100% — [HUD & tooltip](images/layout-1920x540-100pct-hud.jpg), [Character/Crafting](images/layout-1920x540-100pct-inv.jpg)
+- `960x1080` at 75% — [Character/Crafting](images/layout-960x1080-75pct-inv.jpg)
+- `960x540` at 75% — [Character/Crafting](images/layout-960x540-75pct-inv.jpg), [Remote view / Map](images/layout-960x540-75pct-map.jpg)
+- `640x1080` at 50% (rejected) — [Character/Crafting](images/layout-640x1080-50pct-inv.jpg)
 
 ## Pieces
 
@@ -256,15 +314,52 @@ once by hand and updated through the game's own built-in updater.
 - Never touch the user's real Factorio install, saves or settings. Tests use `--config` with a folder in `.testenv/`
   (git-ignored).
 
+### Saves, continue, new world, and clean quit (#8)
+
+- **Isolated per-player saves + canonical store:** Each player keeps its own `players/pN/data/saves/` folder so
+  multiple clients can never write `_autosave*.zip` to the same file simultaneously. Canonical worlds live in
+  `~/factorio-splitscreen/saves/`, and the launcher atomically copies only the **host's** newest save (handover,
+  quit, or latest autosave) back into `~/factorio-splitscreen/saves/` on handover or session exit.
+- **`--host` does not save on quit (tested on Factorio 2.1.25):** Closing a `--host` client window (`SIGTERM` /
+  `WM_CLOSE`) exits without saving the world. Two layers prevent lost progress:
+  1. **Autosave crash insurance:** `autosave-interval=10` minutes and `autosave-slots=5` enforced in `config.ini`
+     and `server-settings.json` (avoids frequent mid-game save freezes on the Deck while still capping crash loss).
+  2. **Explicit Save & Quit / Leave & Handover in `couch-coop`:** Calls `game.auto_save("couch-quit")` or
+     `game.auto_save("couch-handover")` (verified blocking in multiplayer on Factorio 2.1.25: writes
+     `_autosave-couch-handover.zip` in ~50 ms on a fresh map), then writes a next-tick signal file via
+     `helpers.write_file(...)` which only runs after the save is flushed to disk. The launcher watches for that
+     signal and closes/hands over cleanly.
+- **Which save the new host loads (Claude's fix, 2026-12-18):** The new host loads the departing host's own
+  `players/pN/data/saves/_autosave-couch-handover.zip`. That file is complete as soon as the signal exists. Before
+  the fix, the new host loaded the shared copy, and could get there before the copy was finished. A handover save
+  more than 2 minutes older than the signal file is a leftover from an earlier session and is skipped. Then the
+  newest save is used. The new host is the lowest-numbered player still running (`state/alive-pN` markers), not
+  simply "player 2", so it still works when player 2 has already left. Tests: `launcher/tests/saves_test.sh`.
+- **Continue vs New map (`launcher/saves.sh`):**
+  - **Continue (default):** Picks the newest `.zip` in `~/factorio-splitscreen/saves/` **and in every player's
+    `saves/` folder** (excluding `*.tmp.zip`), so manual saves, autosaves, clean-quit and handover saves are all
+    picked up. After a crash or a dead battery, the host's latest autosave has not been copied to the shared folder
+    yet, and it is still found. If no save exists yet, a new world is created.
+  - **New world (`--new`):** Creates `world-YYYYMMDD-HHMMSS.zip` via `factorio --create` without overwriting older
+    worlds. Controller-only flow: the Gaming Mode shortcut defaults to Continue, with an optional "New World"
+    shortcut or menu option.
+
+### Steam binary vs standalone build (measured on Factorio 2.1.25)
+
+Tested launching 3 simultaneous Steam `factorio.exe` instances on Windows with `--config`:
+- Without `SteamAppId=427520`, the Steam binary immediately exits with `Steam requires game restart, restarting...`.
+- With `SteamAppId=427520` and Steam running, Factorio loads **Steam Cloud `player-data.json`**, overriding every
+  instance's local `service-username` with the same Steam account name and loading the user's real cloud host
+  settings (`UserVerificationMissing` / `PasswordMissing`).
+- **Implication:** On SteamOS inside PartyDeck's bubblewrap, #1 must verify whether isolating Steam's IPC socket
+  makes the Steam binary fall back cleanly to local `player-data.json`. If not, the **standalone DRM-free Linux
+  build** from factorio.com (no Steam API, no Steam Cloud) is required. `launcher/common.sh` checks the standalone
+  build first (`~/factorio-splitscreen/factorio/bin/x64/factorio`) and falls back to the Steam install.
+
 ## Open questions
 
-- Can PartyDeck give each instance a different command line, through its variable interpolation or the profile
-  name? (#3)
-- Does `--host` start cleanly from a script on Linux, respect `--server-settings`, and save when the host quits?
-  (#1, #8)
-- Does `game.auto_save` exist in 2.x and can the launcher tell when the handover save is finished? How long does the
-  handover reload take? (#10)
-- Which layout is playable for 2 and 3 players on a 1080p TV? (#5)
-- RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save. (#6)
-- Can the Steam copy's binary run 2-3 times outside Steam? If yes, Steam handles Factorio updates. (#1, #11)
+- Does the Steam Linux binary inside PartyDeck's bubblewrap (`use_goldberg: true`, `steam_appid: 427520`) avoid
+  Steam Cloud username collision and start 2-3 times cleanly, or do we require the standalone build? (#1, #11)
+- How long does the handover reload take on a mid-game save on the Deck? (#10)
+- RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save on the Deck. (#6)
 - Public repo or a read-only token on the Deck? (#11)

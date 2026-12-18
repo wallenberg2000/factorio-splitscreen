@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# One-line Steam Deck Desktop Mode installer for factorio-splitscreen (#11).
+#
+# Usage (Konsole in Desktop Mode):
+#   curl -fsSL https://raw.githubusercontent.com/wallenberg2000/factorio-splitscreen/main/install.sh | bash
+#
+# If the GitHub repo is private, pass a read-only fine-grained token:
+#   GITHUB_TOKEN=github_pat_... curl -fsSL ... | bash
+
+set -euo pipefail
+
+COUCH_HOME="${COUCH_HOME:-$HOME/factorio-splitscreen}"
+GITHUB_REPO="${COUCH_GITHUB_REPO:-wallenberg2000/factorio-splitscreen}"
+
+echo "=== Installing factorio-splitscreen into $COUCH_HOME ==="
+mkdir -p "$COUCH_HOME/releases" "$COUCH_HOME/partydeck" "$COUCH_HOME/saves" "$COUCH_HOME/mods" "$COUCH_HOME/players" "$COUCH_HOME/state"
+
+if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    umask 077
+    printf '%s\n' "$GITHUB_TOKEN" > "$COUCH_HOME/github-token"
+    echo "[install] Saved read-only GitHub token to $COUCH_HOME/github-token"
+fi
+
+# Bootstrap update.sh from local repo if run locally, else fetch from GitHub
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/launcher/update.sh" ]]; then
+    LOCAL_VER="$COUCH_HOME/releases/local"
+    rm -rf "$LOCAL_VER"
+    mkdir -p "$LOCAL_VER"
+    cp -r "$SCRIPT_DIR/launcher" "$SCRIPT_DIR/mod" "$SCRIPT_DIR/partydeck" "$SCRIPT_DIR/manifest.json" "$LOCAL_VER/"
+    chmod +x "$LOCAL_VER"/launcher/*.sh "$LOCAL_VER"/partydeck/*.sh
+    ln -sfn "$LOCAL_VER" "$COUCH_HOME/current"
+    "$LOCAL_VER/launcher/update.sh" || true
+else
+    CURL_AUTH=()
+    if [[ -f "$COUCH_HOME/github-token" ]]; then
+        CURL_AUTH=(-H "Authorization: Bearer $(tr -d '[:space:]' < "$COUCH_HOME/github-token")")
+    fi
+    mkdir -p "$COUCH_HOME/launcher"
+    curl -fsSL "${CURL_AUTH[@]}" \
+        "https://raw.githubusercontent.com/${GITHUB_REPO}/main/launcher/update.sh" \
+        -o "$COUCH_HOME/launcher/update.sh"
+    chmod +x "$COUCH_HOME/launcher/update.sh"
+    "$COUCH_HOME/launcher/update.sh"
+
+    # Pre-release fallback: if no v* GitHub Release has been tagged yet, bootstrap from main tarball
+    if [[ ! -L "$COUCH_HOME/current" ]]; then
+        echo "[install] No tagged release found yet; bootstrapping from main branch..."
+        TMP_DEV="$(mktemp -d)"
+        if curl -fsSL "${CURL_AUTH[@]}" \
+            "https://api.github.com/repos/${GITHUB_REPO}/tarball/main" \
+            -o "$TMP_DEV/main.tar.gz"; then
+            BOOT_DIR="$COUCH_HOME/releases/bootstrap"
+            rm -rf "$BOOT_DIR"
+            mkdir -p "$BOOT_DIR"
+            tar -xzf "$TMP_DEV/main.tar.gz" --strip-components=1 -C "$BOOT_DIR"
+            chmod +x "$BOOT_DIR"/launcher/*.sh "$BOOT_DIR"/partydeck/*.sh 2>/dev/null || true
+            ln -sfn "$BOOT_DIR" "$COUCH_HOME/current"
+            "$BOOT_DIR/launcher/update.sh" || true
+        fi
+        rm -rf "$TMP_DEV"
+    fi
+fi
+
+# Create Desktop entries so the user can add them to Steam in one click (Add Non-Steam Game)
+DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$DESKTOP_DIR"
+
+DESKTOP_FILE="$DESKTOP_DIR/factorio-splitscreen.desktop"
+cat > "$DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Name=Factorio Split-Screen
+Comment=2-3 player seamless borderless couch co-op Factorio (Continue last world)
+Exec=$COUCH_HOME/current/launcher/gaming-mode.sh
+Type=Application
+Categories=Game;
+Terminal=false
+EOF
+chmod +x "$DESKTOP_FILE"
+
+DESKTOP_NEW_FILE="$DESKTOP_DIR/factorio-splitscreen-new.desktop"
+cat > "$DESKTOP_NEW_FILE" <<EOF
+[Desktop Entry]
+Name=Factorio Split-Screen (New World)
+Comment=Start a fresh 2-3 player couch co-op Factorio world (keeps old saves)
+Exec=$COUCH_HOME/current/launcher/gaming-mode.sh --new
+Type=Application
+Categories=Game;
+Terminal=false
+EOF
+chmod +x "$DESKTOP_NEW_FILE"
+
+echo ""
+echo "=== Install complete! ==="
+echo "Next (one-time) steps in Desktop Mode:"
+echo "  1. Open Steam -> Games -> Add a Non-Steam Game -> pick 'Factorio Split-Screen'"
+echo "     (or browse to $COUCH_HOME/current/launcher/gaming-mode.sh)."
+echo "  2. In Steam, right-click 'Factorio Split-Screen' -> Properties -> Controller"
+echo "     -> set 'Override for Factorio Split-Screen' to 'Disable Steam Input'."
+echo "  3. Return to Gaming Mode, dock to your 4K TV, connect 2-3 controllers, and launch!"
+echo "     Future updates happen automatically when you start the shortcut."
