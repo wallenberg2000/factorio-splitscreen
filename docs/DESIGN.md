@@ -11,8 +11,9 @@ follows.
 
 ## Decisions from the user (2026-12-18)
 
-- Factorio is owned on Steam and linked to factorio.com: we use the **standalone Linux build** from factorio.com
-  for every client, not the Steam copy.
+- Factorio is owned on Steam and linked to factorio.com. First plan was the standalone build from factorio.com.
+  Revised the same day after the update wish: prefer the **Steam install's binary**, so Steam keeps Factorio up to
+  date, with the standalone build as fallback (see "Updates").
 - Split screen is played **only docked to a TV**. Handheld is single player and outside this project. So layouts are
   for 1920x1080, and all players use external controllers.
 - Controllers: Xbox, PlayStation and 8BitDo pads, including two of the same model. So isolation must work per
@@ -100,6 +101,20 @@ Checked against the Lua API for 2.1.28 (https://lua-api.factorio.com/latest/) an
 
 So a hybrid of one client plus camera widgets is a toy at best. **Every player needs their own client.**
 
+#### How hard would a real single-instance version be? (asked 2026-12-18)
+
+The only gain would be speed: one simulation instead of two or three. Factorio is closed source, so there are only
+three routes, and none of them is realistic for this project:
+
+| Route | What it takes | Verdict |
+|---|---|---|
+| Wube adds local multiplayer | An engine change: N local players, N viewports, per-player input and GUI. Wube has never planned this; the forum answer is that the game "has just not been set up" for it. | Not in our hands. |
+| Patch the game binary | Reverse-engineer the renderer, input and GUI code, and redo it after every Factorio update. The terms of use forbid it, and one mistake desyncs or corrupts saves. | No. |
+| Puppet mod (approach 3) | Factorio's main view always covers the whole screen and is centred on player 1, so **both** players would have to be camera widgets, and the mod would have to rebuild everything a player does: cursor, building placement with all of Factorio's rules, mining, inventories, crafting, blueprints, the map, research. Input from outside over UDP, so every action is late. | Months of work for a clumsy imitation that breaks with every Factorio update. |
+
+If the Deck turns out too slow for three clients, the answer is lower settings or a smaller base, not a single
+instance.
+
 ### Do we need a separate headless server?
 
 **Probably not.** Because of lockstep, a headless server is one more full simulation on the Deck's 4 cores: three
@@ -180,7 +195,58 @@ cannot keep up, the game slows down for everyone together; no one falls behind a
      *looking*);
    - the "leave" action that saves for the host handover;
    - GUI defaults that suit a small window, where the API allows it.
-4. **Setup guide** (`docs/STEAM-DECK.md`).
+4. **Updater** (`launcher/update.sh`), see below.
+5. **Setup guide** (`docs/STEAM-DECK.md`).
+
+## Updates: install once, update by itself
+
+Wish (2026-12-18): one install on the Deck, then new versions arrive without visiting websites or downloading by
+hand. Two things need updating: **our project** (mod, launcher, PartyDeck handler, the pinned PartyDeck version) and
+**Factorio itself**.
+
+### Our project: the Deck pulls a release from GitHub when the shortcut starts
+
+```
+Claude/Gemini merge to main on Gitea (Pi)
+  → tag v0.x on Gitea
+  → Gitea push mirror copies it to GitHub (automatic)
+  → GitHub Actions builds factorio-splitscreen-v0.x.tar.gz + checksum, attaches them to a GitHub release
+  → next time the Gaming Mode shortcut starts, update.sh on the Deck finds the new release, installs it, then starts the game
+```
+
+- **Pull at launch, not push.** The Deck is often asleep or away from home, so the Pi pushing to it over SSH would
+  miss it. The shortcut runs `update.sh` first: one API call to GitHub with a 3-second timeout. If there is a new
+  release, it downloads it, checks the checksum, unpacks it into `releases/v0.x/` and switches a `current` link to
+  it. If the Deck is offline or anything fails, it starts the version it already has. The previous version stays on
+  disk for a rollback.
+- **Why GitHub and not the Pi directly.** Gitea is tailnet-only. The Deck would need Tailscale, which is fiddly on
+  SteamOS (the system part is read-only and reset by SteamOS updates). GitHub is reachable from anywhere, so the
+  Deck also updates at a friend's place. The Pi stays the main repo; the push mirror does the rest.
+- **Only tagged releases** reach the Deck, not every push to main. A `channel` file on the Deck can switch to
+  `dev` (latest main) for testing.
+- **Everything lives in the home folder** (`~/factorio-splitscreen/`), which SteamOS updates do not touch. No root,
+  no system packages: `update.sh` uses only `curl` and `tar`, which SteamOS ships.
+- **One-time install:** in Desktop Mode, open Konsole and paste one line (`curl … install.sh | bash`). It sets up
+  the folder, adds the Gaming Mode shortcut and downloads PartyDeck. After that, the Deck needs no keyboard again.
+- **The release says what it needs:** a `manifest.json` lists our version, the PartyDeck version to use, and the
+  Factorio version it was tested with. `update.sh` fetches the right PartyDeck AppImage by itself.
+- **Private repo:** the Deck needs a read-only token for this one repo (a fine-grained GitHub token, stored once
+  during install), or the repo is made public. There are no secrets in it, so public would be simplest.
+
+### Factorio itself: let Steam do it
+
+Updating the standalone build by script is unreliable: Wube's download "API" is documented as scraping, and users
+report CAPTCHAs and 403 errors when downloading with a token
+([wiki: Download API](https://wiki.factorio.com/Download_API),
+[forum](https://forums.factorio.com/viewtopic.php?p=619724)). Steam already keeps Factorio up to date on the Deck.
+
+Revised plan: the launcher runs the **Steam install's Linux binary** directly
+(`~/.local/share/Steam/steamapps/common/Factorio/bin/x64/factorio`), one process per player, each with its own
+`--config`. All players use the same install, so their versions always match. To keep a Factorio update from
+breaking the mod, the user can pick a fixed version branch in Steam (Factorio offers them under Betas), and the
+manifest says which version is tested. To verify in #1: whether the Steam binary starts 2-3 times without Steam
+launching it, and with PartyDeck's bubblewrap. The fallback is the standalone build from factorio.com, downloaded
+once by hand and updated through the game's own built-in updater.
 
 ## Constraints that stay true
 
@@ -200,3 +266,5 @@ cannot keep up, the game slows down for everyone together; no one falls behind a
   handover reload take? (#10)
 - Which layout is playable for 2 and 3 players on a 1080p TV? (#5)
 - RAM, CPU and FPS for 2 and 3 clients on a fresh map and a mid-game save. (#6)
+- Can the Steam copy's binary run 2-3 times outside Steam? If yes, Steam handles Factorio updates. (#1, #11)
+- Public repo or a read-only token on the Deck? (#11)
