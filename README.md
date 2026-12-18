@@ -3,7 +3,7 @@
 Couch co-op Factorio on one Steam Deck docked to a TV: two or three players, each with their own controller,
 character and part of the screen, in one shared factory.
 
-**Status:** planning. Nothing runs yet; the work is tracked as issues on Gitea.
+**Status:** first version written (launcher, mod, PartyDeck handler, updater); not yet tested on a Steam Deck. The work is tracked as issues on Gitea.
 
 ## How it works
 
