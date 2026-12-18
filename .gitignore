@@ -1,0 +1,4 @@
+# local test folders (player configs, write-data, saves)
+.testenv/
+.worktrees/
+*.log
