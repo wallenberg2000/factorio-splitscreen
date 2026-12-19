@@ -37,8 +37,14 @@ fi
 
 # shellcheck disable=SC1091
 source "$ROOT_DIR/launcher/common.sh"
+# shellcheck disable=SC1091
+source "$ROOT_DIR/launcher/saves.sh"
 
 mkdir -p "$COUCH_MODS_DIR" "$COUCH_SAVES_DIR" "$COUCH_STATE_DIR"
+
+# 1b. Merge regular Factorio saves and split-screen saves (newer-wins, non-destructive)
+#     and mirror into each player's isolated saves/ folder before any client starts.
+sync_saves_before_launch 3
 
 # 2. Sync companion mod so all players have the latest couch-coop
 if [[ -d "$ROOT_DIR/mod/couch-coop" ]]; then

@@ -13,7 +13,7 @@ MOD_SRC="$REPO_ROOT/mod/couch-coop"
 TEST_ROOT="$REPO_ROOT/.testenv/mod-tests"
 
 # shellcheck disable=SC1091
-source "$REPO_ROOT/launcher/common.sh"
+COUCH_SYNC_VANILLA_SAVES=0 source "$REPO_ROOT/launcher/common.sh"
 FACTORIO_BIN="$(find_factorio_bin)"
 
 rm -rf "$TEST_ROOT"

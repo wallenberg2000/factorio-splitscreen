@@ -4,11 +4,25 @@
 
 set -euo pipefail
 
-COUCH_HOME="${COUCH_HOME:-$HOME/factorio-splitscreen}"
+REAL_USER="${USER:-$(id -un 2>/dev/null || echo "")}"
+if [[ -n "$REAL_USER" ]] && command -v getent >/dev/null 2>&1; then
+    COUCH_REAL_HOME="${COUCH_REAL_HOME:-$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6 || echo "$HOME")}"
+else
+    COUCH_REAL_HOME="${COUCH_REAL_HOME:-$HOME}"
+fi
+
+COUCH_HOME="${COUCH_HOME:-$COUCH_REAL_HOME/factorio-splitscreen}"
 COUCH_SAVES_DIR="$COUCH_HOME/saves"
 COUCH_MODS_DIR="$COUCH_HOME/mods"
 COUCH_PLAYERS_DIR="$COUCH_HOME/players"
 COUCH_STATE_DIR="$COUCH_HOME/state"
+
+# Normal single-player Factorio folder (used to share saves & Player 1's username).
+# Set COUCH_SYNC_VANILLA_SAVES=0 in settings.env or tests to keep split-screen saves isolated.
+COUCH_VANILLA_DIR="${COUCH_VANILLA_DIR:-$COUCH_REAL_HOME/.factorio}"
+COUCH_VANILLA_SAVES_DIR="${COUCH_VANILLA_SAVES_DIR:-$COUCH_VANILLA_DIR/saves}"
+COUCH_VANILLA_PLAYER_DATA="${COUCH_VANILLA_PLAYER_DATA:-$COUCH_VANILLA_DIR/player-data.json}"
+COUCH_SYNC_VANILLA_SAVES="${COUCH_SYNC_VANILLA_SAVES:-1}"
 
 # Optional user overrides (e.g. COUCH_RESOLUTION=4k, COUCH_GRAPHICS_QUALITY=normal)
 if [[ -f "$COUCH_HOME/settings.env" ]]; then
@@ -121,6 +135,22 @@ ini_set() {
     mv "$tmp" "$file"
 }
 
+# Read the user's real Factorio username from ~/.factorio/player-data.json if present,
+# so Player 1 keeps the same character and inventory when opening co-op saves in normal
+# single-player Factorio. Falls back to "Player1".
+player_username() {
+    local player_idx="$1"
+    if (( player_idx == 1 )) && [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -f "$COUCH_VANILLA_PLAYER_DATA" ]]; then
+        local real_name
+        real_name="$(sed -n 's/.*"service-username"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$COUCH_VANILLA_PLAYER_DATA" | head -n1)"
+        if [[ -n "$real_name" && "$real_name" != "Player2" && "$real_name" != "Player3" ]]; then
+            printf '%s\n' "$real_name"
+            return 0
+        fi
+    fi
+    printf 'Player%s\n' "$player_idx"
+}
+
 # Prepare a player's isolated folder and re-enforce seamless borderless + controller settings
 # on EVERY launch so in-game settings changes cannot break borders or layout.
 ensure_player_env() {
@@ -169,12 +199,15 @@ ensure_player_env() {
     ini_set "$cfg" "other" "autosave-interval" "$COUCH_AUTOSAVE_INTERVAL"
     ini_set "$cfg" "other" "autosave-slots" "$COUCH_AUTOSAVE_SLOTS"
 
-    # Fixed per-player username (preserves character & inventory across host handovers)
-    # plus LAN-only host settings with no password or online verification.
+    # Fixed per-player username (preserves character & inventory across host handovers;
+    # Player 1 aligns with ~/.factorio/player-data.json so single-player and co-op share
+    # the same character) plus LAN-only host settings with no password or online verification.
+    local username
+    username="$(player_username "$player_idx")"
     if [[ ! -f "$pjson" ]]; then
         cat > "$pjson" <<EOF
 {
-  "service-username": "Player${player_idx}",
+  "service-username": "${username}",
   "last-multiplayer-host-settings": {
     "name": "Factorio Couch Co-op",
     "description": "Local split-screen session",
@@ -193,6 +226,14 @@ ensure_player_env() {
   }
 }
 EOF
+    elif (( player_idx == 1 )) && [[ "$username" != "Player1" ]]; then
+        # Upgrade an earlier default "Player1" to the user's real Factorio username.
+        if grep -q '"service-username"[[:space:]]*:[[:space:]]*"Player1"' "$pjson" 2>/dev/null; then
+            local tmp_pjson
+            tmp_pjson="$(mktemp)"
+            sed "s/\"service-username\"[[:space:]]*:[[:space:]]*\"Player1\"/\"service-username\": \"${username}\"/" "$pjson" > "$tmp_pjson"
+            mv "$tmp_pjson" "$pjson"
+        fi
     fi
 }
 

@@ -54,6 +54,9 @@ for (( i=1; i<=PLAYERS; i++ )); do
     ensure_player_env "$i" "$PLAYERS"
 done
 
+# Non-destructive merge with regular saves and mirror into each player's saves/ folder
+sync_saves_before_launch "$PLAYERS"
+
 # Sync bundled couch-coop mod into $COUCH_MODS_DIR if present in repo
 REPO_MOD_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/mod/couch-coop"
 if [[ -d "$REPO_MOD_DIR" ]]; then

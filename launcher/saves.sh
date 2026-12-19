@@ -14,6 +14,77 @@ file_mtime() {
     stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null || echo 0
 }
 
+# Non-destructive atomic copy: copies src -> dst only if dst is missing or older.
+# Preserves timestamps (-p) so repeated syncs are fast no-ops and never deletes saves.
+copy_if_newer() {
+    local src="$1"
+    local dst="$2"
+    [[ -f "$src" ]] || return 0
+    [[ "$src" == *.tmp.zip ]] && return 0
+
+    local src_m dst_m
+    src_m="$(file_mtime "$src")"
+    dst_m=0
+    [[ -f "$dst" ]] && dst_m="$(file_mtime "$dst")"
+
+    if (( ! $([[ -f "$dst" ]] && echo 1 || echo 0) || src_m > dst_m )); then
+        mkdir -p "$(dirname "$dst")"
+        cp -p "$src" "${dst}.tmp" && mv "${dst}.tmp" "$dst"
+    fi
+}
+
+# Internal transient saves that should stay inside split-screen and not clutter normal Factorio.
+is_internal_couch_save() {
+    local base="$1"
+    [[ "$base" == "_autosave-couch-handover.zip" || "$base" == "_autosave-couch-rejoin.zip" ]]
+}
+
+# Non-destructive merge before launching any split-screen client:
+#   1. Pull any newer saves from players/p*/data/saves/ into $COUCH_SAVES_DIR.
+#   2. Merge newer saves both ways with normal Factorio ($COUCH_VANILLA_SAVES_DIR) if enabled.
+#   3. Mirror $COUCH_SAVES_DIR into each player's isolated saves/ folder so every player
+#      sees the same full save list in-game without sharing a live write folder.
+sync_saves_before_launch() {
+    local player_count="${1:-3}"
+    mkdir -p "$COUCH_SAVES_DIR"
+    local f base i
+
+    shopt -s nullglob
+    # 1. Recover any newer saves from player folders (e.g. after a crash)
+    for f in "$COUCH_PLAYERS_DIR"/p*/data/saves/*.zip; do
+        [[ "$f" == *.tmp.zip ]] && continue
+        base="$(basename "$f")"
+        copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+    done
+
+    # 2. Bidirectional non-destructive merge with normal single-player Factorio saves
+    if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" ]]; then
+        for f in "$COUCH_VANILLA_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+        done
+        for f in "$COUCH_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            is_internal_couch_save "$base" && continue
+            copy_if_newer "$f" "$COUCH_VANILLA_SAVES_DIR/$base"
+        done
+    fi
+
+    # 3. Populate each player's isolated saves/ folder so all players see the full list
+    for (( i=1; i<=player_count; i++ )); do
+        local p_saves="$COUCH_PLAYERS_DIR/p${i}/data/saves"
+        mkdir -p "$p_saves"
+        for f in "$COUCH_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            copy_if_newer "$f" "$p_saves/$base"
+        done
+    done
+    shopt -u nullglob
+}
+
 # Return the newest valid save (.zip, excluding .tmp.zip) in $COUCH_SAVES_DIR *and* in
 # every player's own saves/ folder. A host's autosaves only reach $COUCH_SAVES_DIR on a
 # clean exit; after a crash or a dead battery they are still in players/pN/data/saves/,
@@ -121,40 +192,27 @@ handover_save() {
     return 1
 }
 
-# Copy the host player's newest save(s) (handover, quit, or latest autosave)
-# atomically into $COUCH_SAVES_DIR. Only ever called for the host player so
-# non-host clients can never clobber canonical saves.
+# Copy all newer saves written by the host player (manual saves, quit/handover saves,
+# and autosaves) atomically into $COUCH_SAVES_DIR — and into normal Factorio's saves
+# folder ($COUCH_VANILLA_SAVES_DIR) when enabled. Only ever called for the host player
+# so non-host clients can never clobber canonical saves.
 sync_host_saves_to_canonical() {
     local host_idx="$1"
     local host_saves="$COUCH_PLAYERS_DIR/p${host_idx}/data/saves"
     mkdir -p "$COUCH_SAVES_DIR"
     [[ -d "$host_saves" ]] || return 0
 
-    local newest=""
-    local newest_mtime=0
-    local f mtime base
+    local f base
     shopt -s nullglob
     for f in "$host_saves"/*.zip; do
         [[ "$f" == *.tmp.zip ]] && continue
         base="$(basename "$f")"
-        # Always preserve explicit handover/quit saves from the host
-        if [[ "$base" == "_autosave-couch-handover.zip" || "$base" == "_autosave-couch-quit.zip" ]]; then
-            cp "$f" "$COUCH_SAVES_DIR/${base}.tmp" && mv "$COUCH_SAVES_DIR/${base}.tmp" "$COUCH_SAVES_DIR/$base"
-        fi
-        mtime="$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null || echo 0)"
-        if (( mtime >= newest_mtime )); then
-            newest_mtime="$mtime"
-            newest="$f"
+        copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+        if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" ]]; then
+            is_internal_couch_save "$base" || copy_if_newer "$f" "$COUCH_VANILLA_SAVES_DIR/$base"
         fi
     done
     shopt -u nullglob
-
-    if [[ -n "$newest" ]]; then
-        base="$(basename "$newest")"
-        if [[ "$newest" != "$COUCH_SAVES_DIR/$base" ]]; then
-            cp "$newest" "$COUCH_SAVES_DIR/${base}.tmp" && mv "$COUCH_SAVES_DIR/${base}.tmp" "$COUCH_SAVES_DIR/$base"
-        fi
-    fi
 }
 
 # Allow calling directly from CLI: ./saves.sh [latest|new|continue|handover]
