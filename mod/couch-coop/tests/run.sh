@@ -66,6 +66,18 @@ script.on_event(defines.events.on_tick, function(event)
     -- Verify toggle_camera handles no-teammate case without error
     assert(remote.call("couch_coop", "toggle_camera", 1) == false, "toggle_camera should return false with 1 player")
 
+    -- Verify vanilla minimap is hidden and custom borderless minimap is placed (#19)
+    assert(remote.call("couch_coop", "update_minimap", 1) == true, "update_minimap failed")
+    assert(p1.game_view_settings.show_minimap == false, "vanilla show_minimap should be false")
+    local mm = p1.gui.screen["couch_coop_minimap"]
+    assert(mm and mm.valid and mm.type == "minimap", "couch_coop_minimap missing or wrong type")
+    assert(mm.location.y == 0, "minimap should sit at top edge (y=0)")
+    local edge = remote.call("couch_coop", "minimap_edge", 1)
+    assert(edge == "top-right" or edge == "top-left" or edge == "top-center", "unexpected minimap_edge: " .. tostring(edge))
+    if p1.character and p1.character.valid then
+      assert(mm.entity == p1.character, "minimap should follow player character")
+    end
+
     helpers.write_file("couch-gui-test-pass.txt", "GUI_PASS\n", false)
     log("COUCH_TEST: GUI_PASS")
   end
