@@ -78,6 +78,18 @@ script.on_event(defines.events.on_tick, function(event)
       assert(mm.entity == p1.character, "minimap should follow player character")
     end
 
+    -- Verify the black divider sprite prototype loads and can be added cleanly
+    assert(helpers.is_valid_sprite_path("couch-coop-black"), "couch-coop-black sprite missing")
+    local div = p1.gui.screen.add{
+      type = "sprite",
+      name = "couch_coop_test_div",
+      sprite = "couch-coop-black",
+      resize_to_sprite = false
+    }
+    div.ignored_by_interaction = true
+    assert(div and div.valid, "divider sprite failed to create")
+    div.destroy()
+
     helpers.write_file("couch-gui-test-pass.txt", "GUI_PASS\n", false)
     log("COUCH_TEST: GUI_PASS")
   end
