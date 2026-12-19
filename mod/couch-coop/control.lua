@@ -1,5 +1,5 @@
 -- Couch Co-op companion mod (Factorio 2.1, base game)
--- Features (#7, #10):
+-- Features (#7, #10, #19):
 --   1. Spawn players 2 & 3 next to player 1.
 --   2. Shared start: top up missing starter items without duplicating Freeplay's created_items.
 --   3. Compact controller-friendly HUD bar: Jump to teammate, optional small camera
@@ -7,6 +7,8 @@
 --      and Save & Quit.
 --   4. Race-free handover / quit save signaling via blocking game.auto_save() +
 --      next-tick helpers.write_file() carrying the leaving player_index.
+--   5. Hide the vanilla minimap and place a borderless minimap on each player's inner top
+--      edge so two side-by-side windows meet in the top centre of the TV (#19).
 
 local STARTER_ITEMS = {
   { name = "iron-plate", count = 8 },
@@ -17,6 +19,10 @@ local STARTER_ITEMS = {
 
 local GUI_ROOT_NAME = "couch_coop_bar"
 local CAM_FRAME_NAME = "couch_coop_cam_frame"
+local MINIMAP_NAME = "couch_coop_minimap"
+local MINIMAP_MIN_PX = 160
+local MINIMAP_HEIGHT_FRACTION = 0.20
+local MINIMAP_ZOOM = 1.0
 
 local function ensure_storage()
   storage.given_starter = storage.given_starter or {}
@@ -143,6 +149,137 @@ local function build_gui(player)
   }
 end
 
+-- Extract numeric player slot from fixed launcher usernames ("Player1" -> 1, "Player2" -> 2,
+-- "Player3" -> 3), falling back to player.index. Sorting connected players by this slot
+-- deterministically matches PartyDeck's left-to-right tile order before and after handover.
+local function player_slot(player)
+  local n = player.name and tonumber(string.match(player.name, "^Player(%d+)$"))
+  return n or player.index
+end
+
+-- Decide which top edge of this player's window holds their minimap:
+--   "top-right"  -> left window (touches TV top-centre on its right edge)
+--   "top-left"   -> right window (touches TV top-centre on its left edge)
+--   "top-center" -> middle window in a 3-column layout
+local function minimap_edge_for_player(player)
+  local active = {}
+  for _, p in pairs(game.connected_players) do
+    if p and p.valid then
+      active[#active + 1] = p
+    end
+  end
+  if #active == 0 then
+    active[1] = player
+  end
+  table.sort(active, function(a, b)
+    local sa, sb = player_slot(a), player_slot(b)
+    if sa ~= sb then return sa < sb end
+    return a.index < b.index
+  end)
+
+  local pos = 1
+  for i, p in ipairs(active) do
+    if p.index == player.index then
+      pos = i
+      break
+    end
+  end
+
+  local count = #active
+  if count >= 3 then
+    if pos == 1 then
+      return "top-right"
+    elseif pos == count then
+      return "top-left"
+    else
+      return "top-center"
+    end
+  elseif count == 2 then
+    return (pos == 1) and "top-right" or "top-left"
+  else
+    -- Single connected player (e.g. while others are still joining): default by slot
+    return (player_slot(player) % 2 == 1) and "top-right" or "top-left"
+  end
+end
+
+local function update_minimap(player)
+  if not (player and player.valid) then return end
+
+  -- Always hide Factorio's built-in minimap (hard-coded per #19).
+  player.game_view_settings.show_minimap = false
+
+  local screen = player.gui.screen
+  local minimap = screen[MINIMAP_NAME]
+  if not (minimap and minimap.valid) then
+    minimap = screen.add{
+      type = "minimap",
+      name = MINIMAP_NAME,
+      position = player.position,
+      surface_index = player.surface.index,
+      zoom = MINIMAP_ZOOM
+    }
+  end
+
+  -- Follow character directly when present; otherwise track player.position (map/editor).
+  if player.character and player.character.valid then
+    minimap.entity = player.character
+  else
+    minimap.entity = nil
+    minimap.position = player.position
+    minimap.surface_index = player.surface.index
+  end
+
+  -- Size ~20% of window height (min 160 physical px), converted to logical px for style.
+  local res = player.display_resolution
+  local scale = player.display_scale
+  if not scale or scale <= 0 then scale = 1.0 end
+  local win_w = (res and res.width and res.width > 0) and res.width or 960
+  local win_h = (res and res.height and res.height > 0) and res.height or 1080
+
+  local phys_size = math.max(MINIMAP_MIN_PX, math.floor(win_h * MINIMAP_HEIGHT_FRACTION))
+  if phys_size > win_w then
+    phys_size = win_w
+  end
+  local logical_size = math.max(1, math.floor((phys_size / scale) + 0.5))
+
+  minimap.style.width = logical_size
+  minimap.style.height = logical_size
+  minimap.style.minimal_width = logical_size
+  minimap.style.maximal_width = logical_size
+  minimap.style.minimal_height = logical_size
+  minimap.style.maximal_height = logical_size
+
+  local edge = minimap_edge_for_player(player)
+  local x = 0
+  if edge == "top-right" then
+    x = math.max(0, win_w - phys_size)
+  elseif edge == "top-center" then
+    x = math.max(0, math.floor((win_w - phys_size) / 2))
+  else
+    x = 0
+  end
+  minimap.location = { x = x, y = 0 }
+
+  -- Hide the top-right research box on the left player when 2+ players are connected,
+  -- since it sits directly behind the top-right minimap (the right player still shows
+  -- the shared research box at the far top-right of the TV).
+  player.game_view_settings.show_research_info = not (edge == "top-right" and #game.connected_players >= 2)
+
+  -- Keep the top-left Co-op bar clear of a top-left minimap on the right player's window.
+  local bar = player.gui.top[GUI_ROOT_NAME]
+  if bar and bar.valid then
+    bar.style.left_margin = (edge == "top-left") and (logical_size + 4) or 0
+  end
+end
+
+local function update_all_minimaps()
+  for _, player in pairs(game.connected_players) do
+    if player and player.valid then
+      update_minimap(player)
+    end
+  end
+end
+
 local function toggle_camera(player)
   ensure_storage()
   local left = player.gui.left
@@ -213,6 +350,7 @@ script.on_init(function()
   ensure_storage()
   for _, player in pairs(game.players) do
     build_gui(player)
+    update_minimap(player)
   end
 end)
 
@@ -222,6 +360,7 @@ script.on_configuration_changed(function()
   storage.pending_signal = nil
   for _, player in pairs(game.players) do
     build_gui(player)
+    update_minimap(player)
   end
 end)
 
@@ -242,6 +381,7 @@ script.on_event(defines.events.on_player_created, function(event)
   -- the scenario did not give, instead of giving everything twice.
   storage.pending_starter[player.index] = game.tick + 1
   build_gui(player)
+  update_all_minimaps()
 end)
 
 script.on_event(defines.events.on_player_joined_game, function(event)
@@ -249,6 +389,7 @@ script.on_event(defines.events.on_player_joined_game, function(event)
   if player and player.valid then
     build_gui(player)
   end
+  update_all_minimaps()
 end)
 
 script.on_event(defines.events.on_player_left_game, function(event)
@@ -261,6 +402,35 @@ script.on_event(defines.events.on_player_left_game, function(event)
         frame.destroy()
       end
     end
+  end
+  update_all_minimaps()
+end)
+
+script.on_event(defines.events.on_player_display_resolution_changed, function(event)
+  local player = game.get_player(event.player_index)
+  if player and player.valid then
+    update_minimap(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_display_scale_changed, function(event)
+  local player = game.get_player(event.player_index)
+  if player and player.valid then
+    update_minimap(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_controller_changed, function(event)
+  local player = game.get_player(event.player_index)
+  if player and player.valid then
+    update_minimap(player)
+  end
+end)
+
+script.on_event(defines.events.on_player_changed_surface, function(event)
+  local player = game.get_player(event.player_index)
+  if player and player.valid then
+    update_minimap(player)
   end
 end)
 
@@ -308,6 +478,19 @@ script.on_event(defines.events.on_tick, function(event)
   if event.tick % 15 == 0 then
     pcall(helpers.recv_udp)
   end
+  -- Keep minimap centred on player.position whenever there is no character (e.g. remote/map view).
+  if event.tick % 10 == 0 then
+    for _, player in pairs(game.connected_players) do
+      if player and player.valid and not (player.character and player.character.valid) then
+        local minimap = player.gui.screen[MINIMAP_NAME]
+        if minimap and minimap.valid then
+          minimap.entity = nil
+          minimap.position = player.position
+          minimap.surface_index = player.surface.index
+        end
+      end
+    end
+  end
   if next(storage.pending_starter) then
     for player_index, due in pairs(storage.pending_starter) do
       if event.tick >= due then
@@ -352,6 +535,18 @@ remote.add_interface("couch_coop", {
     if not p then return false end
     build_gui(p)
     return p.gui.top[GUI_ROOT_NAME] ~= nil
+  end,
+  update_minimap = function(player_index)
+    local p = game.get_player(player_index)
+    if not p then return false end
+    update_minimap(p)
+    local m = p.gui.screen[MINIMAP_NAME]
+    return m ~= nil and m.valid
+  end,
+  minimap_edge = function(player_index)
+    local p = game.get_player(player_index)
+    if not p then return nil end
+    return minimap_edge_for_player(p)
   end,
   give_starter_items = function(player_index)
     local p = game.get_player(player_index)
