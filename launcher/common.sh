@@ -212,7 +212,7 @@ host_port_from_log() {
 }
 
 count_pads() {
-    local n=0 ev name vendor props
+    local n=0 ev name vendor props real
     # Test hook: tests/session_watch_test.sh fakes the controller count.
     if [[ -n "${COUCH_FAKE_PADS_FILE:-}" ]]; then cat "$COUCH_FAKE_PADS_FILE"; return 0; fi
     for ev in /sys/class/input/event*; do
@@ -220,6 +220,10 @@ count_pads() {
         name="$(basename "$ev")"
         vendor="$(cat "$ev/device/id/vendor" 2>/dev/null || echo 0000)"
         [[ "$vendor" == "28de" ]] && continue
+        # Virtual devices (gamescope, uinput, ...) appear while the game runs; only count real ones.
+        # (Bluetooth pads live under virtual/misc/uhid and are real.)
+        real="$(readlink -f "$ev" 2>/dev/null)"
+        [[ "$real" == */devices/virtual/* && "$real" != */virtual/misc/uhid/* ]] && continue
         props="$(udevadm info -q property -n "/dev/input/$name" 2>/dev/null || true)"
         [[ "$props" == *"ID_INPUT_JOYSTICK=1"* ]] && n=$(( n + 1 ))
     done

@@ -20,7 +20,6 @@ local CAM_FRAME_NAME = "couch_coop_cam_frame"
 
 local function ensure_storage()
   storage.given_starter = storage.given_starter or {}
-  storage.pending_signal = storage.pending_signal or nil
   storage.pending_starter = storage.pending_starter or {}
 end
 
@@ -177,13 +176,19 @@ local function toggle_camera(player)
   return true
 end
 
+-- Signal waiting to be written next tick (see trigger_save_and_signal). Every peer runs the
+-- same events, so they all set it; it only drives helpers.write_file, never game state.
+local pending_signal = nil
+
 local function trigger_save_and_signal(save_suffix, signal_file, message_key, player_index)
   ensure_storage()
   game.print({ message_key })
   game.auto_save(save_suffix)
-  -- game.auto_save is blocking; scheduling helpers.write_file for the next tick
-  -- guarantees the launcher only sees the signal file after the .zip is flushed.
-  storage.pending_signal = {
+  -- The save is written at the end of this tick; the signal file follows next tick so
+  -- the launcher only sees it once the .zip is done. Kept in a plain Lua variable, NOT in
+  -- storage: storage goes into that very save, and loading it would fire the signal
+  -- again (the rejoin save reopened the join screen forever).
+  pending_signal = {
     file = signal_file,
     tick = game.tick + 1,
     save = "_autosave-" .. save_suffix .. ".zip",
@@ -213,6 +218,8 @@ end)
 
 script.on_configuration_changed(function()
   ensure_storage()
+  -- Saves made by mod 0.1.0 carry a stale signal in storage; drop it.
+  storage.pending_signal = nil
   for _, player in pairs(game.players) do
     build_gui(player)
   end
@@ -289,7 +296,7 @@ end)
 script.on_event(defines.events.on_udp_packet_received, function(event)
   if event.payload == "couch-rejoin" then
     ensure_storage()
-    if not storage.pending_signal then
+    if not pending_signal then
       trigger_save_and_signal("couch-rejoin", "couch-rejoin-ready.txt", "couch-coop.msg-rejoin-saving", 1)
     end
   end
@@ -312,9 +319,9 @@ script.on_event(defines.events.on_tick, function(event)
       end
     end
   end
-  if storage.pending_signal and event.tick >= storage.pending_signal.tick then
-    local sig = storage.pending_signal
-    storage.pending_signal = nil
+  if pending_signal and event.tick >= pending_signal.tick then
+    local sig = pending_signal
+    pending_signal = nil
     local body = "save=" .. sig.save
       .. "\ntick=" .. tostring(event.tick)
       .. "\nplayer_index=" .. tostring(sig.player_index) .. "\n"
