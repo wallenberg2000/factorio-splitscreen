@@ -18,7 +18,7 @@
   "max_heartbeats_per_second": 60,
   "ignore_player_limit_for_returning_players": false,
   "allow_commands": "admins-only",
-  "autosave_interval": 10,
+  "autosave_interval": 5,
   "autosave_slots": 5,
   "afk_autokick_interval": 0,
   "auto_pause": false,

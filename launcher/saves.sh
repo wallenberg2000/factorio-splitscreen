@@ -14,6 +14,139 @@ file_mtime() {
     stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null || echo 0
 }
 
+# Atomic newer-wins link/copy:
+#   - Instant no-op if src and dst already share the same inode.
+#   - Uses a hard link (0 extra disk space, instant) when on the same filesystem;
+#     safe because Factorio writes .tmp.zip and renames (new inode) rather than
+#     mutating existing save files in place.
+#   - Falls back to atomic cp -p if hard-linking fails (e.g. cross-filesystem).
+copy_if_newer() {
+    local src="$1"
+    local dst="$2"
+    [[ -f "$src" ]] || return 0
+    [[ "$src" == *.tmp.zip ]] && return 0
+    [[ -f "$dst" && "$src" -ef "$dst" ]] && return 0
+
+    local src_m dst_m
+    src_m="$(file_mtime "$src")"
+    dst_m=0
+    [[ -f "$dst" ]] && dst_m="$(file_mtime "$dst")"
+
+    if [[ ! -f "$dst" ]] || (( src_m > dst_m )); then
+        mkdir -p "$(dirname "$dst")"
+        if ln -f "$src" "${dst}.tmp" 2>/dev/null; then
+            mv -f "${dst}.tmp" "$dst"
+        else
+            rm -f "${dst}.tmp"
+            cp -p "$src" "${dst}.tmp" && mv -f "${dst}.tmp" "$dst"
+        fi
+    fi
+}
+
+# Saves that should stay inside split-screen and never clobber normal Factorio's
+# saves folder: internal handover/rejoin saves and numbered _autosave1..N slots
+# (so solo and co-op autosaves don't overwrite each other). Named/manual saves
+# and _autosave-couch-quit.zip DO sync to ~/.factorio/saves/.
+skip_vanilla_sync() {
+    local base="$1"
+    case "$base" in
+        _autosave-couch-handover.zip|_autosave-couch-rejoin.zip) return 0 ;;
+        _autosave[0-9]*.zip) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Record all basenames currently synced between $COUCH_SAVES_DIR and $COUCH_VANILLA_SAVES_DIR
+# so deletions made in normal Factorio propagate cleanly instead of coming back as zombies.
+record_synced_saves() {
+    mkdir -p "$COUCH_STATE_DIR"
+    local manifest="$COUCH_STATE_DIR/synced-saves.list"
+    local tmp="${manifest}.tmp"
+    : > "$tmp"
+    local f base
+    shopt -s nullglob
+    for f in "$COUCH_SAVES_DIR"/*.zip; do
+        [[ "$f" == *.tmp.zip ]] && continue
+        base="$(basename "$f")"
+        skip_vanilla_sync "$base" && continue
+        if [[ -f "$COUCH_VANILLA_SAVES_DIR/$base" ]]; then
+            printf '%s\n' "$base" >> "$tmp"
+        fi
+    done
+    shopt -u nullglob
+    mv -f "$tmp" "$manifest"
+}
+
+# Non-destructive merge before launching any split-screen client:
+#   1. Propagate deletions of previously synced saves removed from normal Factorio
+#      (never deletes from ~/.factorio/saves/ itself).
+#   2. Pull any newer saves from players/p*/data/saves/ into $COUCH_SAVES_DIR.
+#   3. Merge newer named/quit saves both ways with normal Factorio ($COUCH_VANILLA_SAVES_DIR).
+#   4. Hard-link (or copy) $COUCH_SAVES_DIR into each player's isolated saves/ folder so
+#      every player sees the same full save list in-game with 0 extra disk space.
+sync_saves_before_launch() {
+    local player_count="${1:-3}"
+    mkdir -p "$COUCH_SAVES_DIR" "$COUCH_STATE_DIR"
+    local f base i
+    local manifest="$COUCH_STATE_DIR/synced-saves.list"
+
+    # 1. Propagate deletions from normal Factorio (prevents deleted saves returning as zombies)
+    if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" && -f "$manifest" ]]; then
+        local manifest_mtime
+        manifest_mtime="$(file_mtime "$manifest")"
+        while IFS= read -r base; do
+            [[ -n "$base" ]] || continue
+            skip_vanilla_sync "$base" && continue
+            if [[ ! -f "$COUCH_VANILLA_SAVES_DIR/$base" ]]; then
+                # Only remove if the split-screen copy was not modified after the last sync
+                if [[ -f "$COUCH_SAVES_DIR/$base" ]] && (( $(file_mtime "$COUCH_SAVES_DIR/$base") <= manifest_mtime )); then
+                    rm -f "$COUCH_SAVES_DIR/$base"
+                    for (( i=1; i<=3; i++ )); do
+                        rm -f "$COUCH_PLAYERS_DIR/p${i}/data/saves/$base"
+                    done
+                fi
+            fi
+        done < "$manifest"
+    fi
+
+    shopt -s nullglob
+    # 2. Recover any newer saves from player folders (e.g. after a crash)
+    for f in "$COUCH_PLAYERS_DIR"/p*/data/saves/*.zip; do
+        [[ "$f" == *.tmp.zip ]] && continue
+        base="$(basename "$f")"
+        copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+    done
+
+    # 3. Bidirectional newer-wins merge with normal single-player Factorio saves
+    if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" ]]; then
+        for f in "$COUCH_VANILLA_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            skip_vanilla_sync "$base" && continue
+            copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+        done
+        for f in "$COUCH_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            skip_vanilla_sync "$base" && continue
+            copy_if_newer "$f" "$COUCH_VANILLA_SAVES_DIR/$base"
+        done
+        record_synced_saves
+    fi
+
+    # 4. Mirror into each player's isolated saves/ folder (hard-linked when on same fs)
+    for (( i=1; i<=player_count; i++ )); do
+        local p_saves="$COUCH_PLAYERS_DIR/p${i}/data/saves"
+        mkdir -p "$p_saves"
+        for f in "$COUCH_SAVES_DIR"/*.zip; do
+            [[ "$f" == *.tmp.zip ]] && continue
+            base="$(basename "$f")"
+            copy_if_newer "$f" "$p_saves/$base"
+        done
+    done
+    shopt -u nullglob
+}
+
 # Return the newest valid save (.zip, excluding .tmp.zip) in $COUCH_SAVES_DIR *and* in
 # every player's own saves/ folder. A host's autosaves only reach $COUCH_SAVES_DIR on a
 # clean exit; after a crash or a dead battery they are still in players/pN/data/saves/,
@@ -121,39 +254,30 @@ handover_save() {
     return 1
 }
 
-# Copy the host player's newest save(s) (handover, quit, or latest autosave)
-# atomically into $COUCH_SAVES_DIR. Only ever called for the host player so
-# non-host clients can never clobber canonical saves.
+# Copy all newer saves written by the host player (manual saves, quit/handover saves,
+# and autosaves) atomically into $COUCH_SAVES_DIR — and into normal Factorio's saves
+# folder ($COUCH_VANILLA_SAVES_DIR) when enabled. Only ever called for the host player
+# so non-host clients can never clobber canonical saves.
 sync_host_saves_to_canonical() {
     local host_idx="$1"
     local host_saves="$COUCH_PLAYERS_DIR/p${host_idx}/data/saves"
     mkdir -p "$COUCH_SAVES_DIR"
     [[ -d "$host_saves" ]] || return 0
 
-    local newest=""
-    local newest_mtime=0
-    local f mtime base
+    local f base
     shopt -s nullglob
     for f in "$host_saves"/*.zip; do
         [[ "$f" == *.tmp.zip ]] && continue
         base="$(basename "$f")"
-        # Always preserve explicit handover/quit saves from the host
-        if [[ "$base" == "_autosave-couch-handover.zip" || "$base" == "_autosave-couch-quit.zip" ]]; then
-            cp "$f" "$COUCH_SAVES_DIR/${base}.tmp" && mv "$COUCH_SAVES_DIR/${base}.tmp" "$COUCH_SAVES_DIR/$base"
-        fi
-        mtime="$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null || echo 0)"
-        if (( mtime >= newest_mtime )); then
-            newest_mtime="$mtime"
-            newest="$f"
+        copy_if_newer "$f" "$COUCH_SAVES_DIR/$base"
+        if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" ]]; then
+            skip_vanilla_sync "$base" || copy_if_newer "$f" "$COUCH_VANILLA_SAVES_DIR/$base"
         fi
     done
     shopt -u nullglob
 
-    if [[ -n "$newest" ]]; then
-        base="$(basename "$newest")"
-        if [[ "$newest" != "$COUCH_SAVES_DIR/$base" ]]; then
-            cp "$newest" "$COUCH_SAVES_DIR/${base}.tmp" && mv "$COUCH_SAVES_DIR/${base}.tmp" "$COUCH_SAVES_DIR/$base"
-        fi
+    if [[ "$COUCH_SYNC_VANILLA_SAVES" == "1" && -d "$COUCH_VANILLA_SAVES_DIR" ]]; then
+        record_synced_saves
     fi
 }
 
