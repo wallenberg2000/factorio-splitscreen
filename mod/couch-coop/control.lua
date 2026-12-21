@@ -20,9 +20,12 @@ local STARTER_ITEMS = {
 local GUI_ROOT_NAME = "couch_coop_bar"
 local CAM_FRAME_NAME = "couch_coop_cam_frame"
 local MINIMAP_NAME = "couch_coop_minimap"
+local DIVIDER_LEFT_NAME = "couch_coop_divider_left"
+local DIVIDER_RIGHT_NAME = "couch_coop_divider_right"
 local MINIMAP_MIN_PX = 160
 local MINIMAP_HEIGHT_FRACTION = 0.20
 local MINIMAP_ZOOM = 1.0
+local DIVIDER_EDGE_PX = 2
 
 local function ensure_storage()
   storage.given_starter = storage.given_starter or {}
@@ -157,11 +160,8 @@ local function player_slot(player)
   return n or player.index
 end
 
--- Decide which top edge of this player's window holds their minimap:
---   "top-right"  -> left window (touches TV top-centre on its right edge)
---   "top-left"   -> right window (touches TV top-centre on its left edge)
---   "top-center" -> middle window in a 3-column layout
-local function minimap_edge_for_player(player)
+-- Return sorted connected players and this player's 1-based tile position (left to right).
+local function player_tile_position(player)
   local active = {}
   for _, p in pairs(game.connected_players) do
     if p and p.valid then
@@ -184,22 +184,50 @@ local function minimap_edge_for_player(player)
       break
     end
   end
+  return pos, #active
+end
 
-  local count = #active
-  if count >= 3 then
-    if pos == 1 then
-      return "top-right"
-    elseif pos == count then
-      return "top-left"
-    else
-      return "top-center"
-    end
-  elseif count == 2 then
-    return (pos == 1) and "top-right" or "top-left"
+-- Decide which player shows the single shared-TV minimap and on which edge:
+--   2 players: ONLY the right player (pos == 2) shows a minimap, at "top-left" (touching centre).
+--   3 players: ONLY the middle player (pos == 2) shows a minimap, at "top-center".
+--   1 player:  solo fallback at "top-right" (moves to right player as soon as player 2 joins).
+-- Returns nil when this player should show no minimap.
+local function minimap_edge_for_player(player)
+  local pos, count = player_tile_position(player)
+  if count == 2 then
+    return (pos == 2) and "top-left" or nil
+  elseif count >= 3 then
+    return (pos == 2) and "top-center" or nil
   else
-    -- Single connected player (e.g. while others are still joining): default by slot
-    return (player_slot(player) % 2 == 1) and "top-right" or "top-left"
+    return "top-right"
   end
+end
+
+local function set_divider_edge(screen, name, show, x_px, logical_w, logical_h)
+  local existing = screen[name]
+  if not show then
+    if existing and existing.valid then
+      existing.destroy()
+    end
+    return
+  end
+  local div = existing
+  if not (div and div.valid) then
+    div = screen.add{
+      type = "sprite",
+      name = name,
+      sprite = "couch-coop-black",
+      resize_to_sprite = false
+    }
+    div.ignored_by_interaction = true
+  end
+  div.style.width = logical_w
+  div.style.height = logical_h
+  div.style.minimal_width = logical_w
+  div.style.maximal_width = logical_w
+  div.style.minimal_height = logical_h
+  div.style.maximal_height = logical_h
+  div.location = { x = x_px, y = 0 }
 end
 
 local function update_minimap(player)
@@ -208,7 +236,40 @@ local function update_minimap(player)
   -- Always hide Factorio's built-in minimap (hard-coded per #19).
   player.game_view_settings.show_minimap = false
 
+  local res = player.display_resolution
+  local scale = player.display_scale
+  if not scale or scale <= 0 then scale = 1.0 end
+  local win_w = (res and res.width and res.width > 0) and res.width or 960
+  local win_h = (res and res.height and res.height > 0) and res.height or 1080
+
   local screen = player.gui.screen
+  local pos, count = player_tile_position(player)
+
+  -- Thin vertical black divider line (top to bottom) along every shared inner seam.
+  local show_left_div = (count >= 2 and pos > 1)
+  local show_right_div = (count >= 2 and pos < count)
+  local logical_div_w = math.max(1, math.ceil(DIVIDER_EDGE_PX / scale))
+  local logical_div_h = math.max(1, math.ceil(win_h / scale))
+  local phys_div_w = math.floor(logical_div_w * scale + 0.5)
+
+  set_divider_edge(screen, DIVIDER_LEFT_NAME, show_left_div, 0, logical_div_w, logical_div_h)
+  set_divider_edge(screen, DIVIDER_RIGHT_NAME, show_right_div, math.max(0, win_w - phys_div_w), logical_div_w, logical_div_h)
+
+  local edge = minimap_edge_for_player(player)
+  local bar = player.gui.top[GUI_ROOT_NAME]
+
+  if not edge then
+    local existing = screen[MINIMAP_NAME]
+    if existing and existing.valid then
+      existing.destroy()
+    end
+    player.game_view_settings.show_research_info = true
+    if bar and bar.valid then
+      bar.style.left_margin = 0
+    end
+    return
+  end
+
   local minimap = screen[MINIMAP_NAME]
   if not (minimap and minimap.valid) then
     minimap = screen.add{
@@ -230,12 +291,6 @@ local function update_minimap(player)
   end
 
   -- Size ~20% of window height (min 160 physical px), converted to logical px for style.
-  local res = player.display_resolution
-  local scale = player.display_scale
-  if not scale or scale <= 0 then scale = 1.0 end
-  local win_w = (res and res.width and res.width > 0) and res.width or 960
-  local win_h = (res and res.height and res.height > 0) and res.height or 1080
-
   local phys_size = math.max(MINIMAP_MIN_PX, math.floor(win_h * MINIMAP_HEIGHT_FRACTION))
   if phys_size > win_w then
     phys_size = win_w
@@ -249,26 +304,23 @@ local function update_minimap(player)
   minimap.style.minimal_height = logical_size
   minimap.style.maximal_height = logical_size
 
-  local edge = minimap_edge_for_player(player)
   local x = 0
   if edge == "top-right" then
     x = math.max(0, win_w - phys_size)
   elseif edge == "top-center" then
     x = math.max(0, math.floor((win_w - phys_size) / 2))
   else
-    x = 0
+    -- Place flush to the right of the left-edge black divider line
+    x = show_left_div and phys_div_w or 0
   end
   minimap.location = { x = x, y = 0 }
 
-  -- Hide the top-right research box on the left player when 2+ players are connected,
-  -- since it sits directly behind the top-right minimap (the right player still shows
-  -- the shared research box at the far top-right of the TV).
-  player.game_view_settings.show_research_info = not (edge == "top-right" and #game.connected_players >= 2)
+  -- Research box is unobstructed on all edges in 2p/3p (left player has no minimap).
+  player.game_view_settings.show_research_info = true
 
   -- Keep the top-left Co-op bar clear of a top-left minimap on the right player's window.
-  local bar = player.gui.top[GUI_ROOT_NAME]
   if bar and bar.valid then
-    bar.style.left_margin = (edge == "top-left") and (logical_size + 4) or 0
+    bar.style.left_margin = (edge == "top-left") and (logical_size + logical_div_w + 4) or 0
   end
 end
 
