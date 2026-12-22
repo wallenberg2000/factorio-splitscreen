@@ -1,11 +1,11 @@
 -- Couch Co-op companion mod (Factorio 2.1, base game)
 -- Features (#7, #10, #19):
---   1. Spawn players 2 & 3 next to player 1.
+--   1. Spawn a new player next to the one already in the world.
 --   2. Shared start: top up missing starter items without duplicating Freeplay's created_items.
 --   3. Compact controller-friendly HUD bar: Jump to teammate, optional small camera
 --      (following target.character via cam.entity), Leave (host handover or non-host exit),
 --      and Save & Quit.
---   4. Race-free handover / quit save signaling via blocking game.auto_save() +
+--   4. Tell the launcher when a world was opened from the main menu (#28), and race-free handover / quit save signaling via blocking game.auto_save() +
 --      next-tick helpers.write_file() carrying the leaving player_index.
 --   5. Hide the vanilla minimap and place a borderless minimap on each player's inner top
 --      edge so two side-by-side windows meet in the top centre of the TV (#19).
@@ -152,55 +152,38 @@ local function build_gui(player)
   }
 end
 
--- Extract numeric player slot from fixed launcher usernames ("Player1" -> 1, "Player2" -> 2,
--- "Player3" -> 3), falling back to player.index. Sorting connected players by this slot
--- deterministically matches PartyDeck's left-to-right tile order before and after handover.
+-- Seat of a player: 2 for the launcher's fixed name "Player2" (right side), otherwise 1
+-- (left; the user's own name or "Player1"). Not player.index: whoever starts a world gets
+-- index 1, and that can be the right player.
 local function player_slot(player)
-  local n = player.name and tonumber(string.match(player.name, "^Player(%d+)$"))
-  return n or player.index
+  return player.name == "Player2" and 2 or 1
 end
 
--- Return sorted connected players and this player's 1-based tile position (left to right).
+-- This player's tile position (1 = left, 2 = right) and the number of connected players.
 local function player_tile_position(player)
-  local active = {}
+  local pos, count = 1, 0
   for _, p in pairs(game.connected_players) do
-    if p and p.valid then
-      active[#active + 1] = p
+    if p.valid then
+      count = count + 1
+      if p.index ~= player.index then
+        local mine, theirs = player_slot(player), player_slot(p)
+        if theirs < mine or (theirs == mine and p.index < player.index) then
+          pos = pos + 1
+        end
+      end
     end
   end
-  if #active == 0 then
-    active[1] = player
-  end
-  table.sort(active, function(a, b)
-    local sa, sb = player_slot(a), player_slot(b)
-    if sa ~= sb then return sa < sb end
-    return a.index < b.index
-  end)
-
-  local pos = 1
-  for i, p in ipairs(active) do
-    if p.index == player.index then
-      pos = i
-      break
-    end
-  end
-  return pos, #active
+  return pos, math.max(count, 1)
 end
 
--- Decide which player shows the single shared-TV minimap and on which edge:
---   2 players: ONLY the right player (pos == 2) shows a minimap, at "top-left" (touching centre).
---   3 players: ONLY the middle player (pos == 2) shows a minimap, at "top-center".
---   1 player:  solo fallback at "top-right" (moves to right player as soon as player 2 joins).
--- Returns nil when this player should show no minimap.
+-- Which edge the single shared minimap sits on: two players share one on the right player's
+-- "top-left" (touching the centre of the TV); alone it is at "top-right". nil = no minimap.
 local function minimap_edge_for_player(player)
   local pos, count = player_tile_position(player)
-  if count == 2 then
+  if count >= 2 then
     return (pos == 2) and "top-left" or nil
-  elseif count >= 3 then
-    return (pos == 2) and "top-center" or nil
-  else
-    return "top-right"
   end
+  return "top-right"
 end
 
 local function set_divider_edge(screen, name, show, x_px, logical_w, logical_h)
@@ -246,8 +229,8 @@ local function update_minimap(player)
   local pos, count = player_tile_position(player)
 
   -- Thin vertical black divider line (top to bottom) along every shared inner seam.
-  local show_left_div = (count >= 2 and pos > 1)
-  local show_right_div = (count >= 2 and pos < count)
+  local show_left_div = (count >= 2 and pos == 2)
+  local show_right_div = (count >= 2 and pos == 1)
   local logical_div_w = math.max(1, math.ceil(DIVIDER_EDGE_PX / scale))
   local logical_div_h = math.max(1, math.ceil(win_h / scale))
   local phys_div_w = math.floor(logical_div_w * scale + 0.5)
@@ -307,15 +290,13 @@ local function update_minimap(player)
   local x = 0
   if edge == "top-right" then
     x = math.max(0, win_w - phys_size)
-  elseif edge == "top-center" then
-    x = math.max(0, math.floor((win_w - phys_size) / 2))
   else
     -- Place flush to the right of the left-edge black divider line
     x = show_left_div and phys_div_w or 0
   end
   minimap.location = { x = x, y = 0 }
 
-  -- Research box is unobstructed on all edges in 2p/3p (left player has no minimap).
+  -- Research box is unobstructed (the left player has no minimap).
   player.game_view_settings.show_research_info = true
 
   -- Keep the top-left Co-op bar clear of a top-left minimap on the right player's window.
@@ -369,10 +350,28 @@ end
 -- same events, so they all set it; it only drives helpers.write_file, never game state.
 local pending_signal = nil
 
+-- After Leave or Save & Quit the launcher needs a second or two to react. Ignore more
+-- presses meanwhile, or the world is saved twice. Kept in storage as a tick, because it
+-- decides whether the game saves and must be the same for every player; it runs out by itself.
+local SAVE_COOLDOWN_TICKS = 5 * 60
+
 local function trigger_save_and_signal(save_suffix, signal_file, message_key, player_index)
   ensure_storage()
+  if storage.save_cooldown_until and game.tick < storage.save_cooldown_until then
+    return false
+  end
+  storage.save_cooldown_until = game.tick + SAVE_COOLDOWN_TICKS
+  if save_suffix == "couch-quit" then
+    -- This save also goes to normal Factorio, where the mod is not there to draw its own
+    -- minimap. Hiding the built-in one is stored in the save, so show it again first.
+    for _, p in pairs(game.players) do
+      p.game_view_settings.show_minimap = true
+    end
+  end
   game.print({ message_key })
   game.auto_save(save_suffix)
+  -- The launcher counts seats, not Factorio's player index.
+  local leaver = player_index and game.get_player(player_index)
   -- The save is written at the end of this tick; the signal file follows next tick so
   -- the launcher only sees it once the .zip is done. Kept in a plain Lua variable, NOT in
   -- storage: storage goes into that very save, and loading it would fire the signal
@@ -381,8 +380,24 @@ local function trigger_save_and_signal(save_suffix, signal_file, message_key, pl
     file = signal_file,
     tick = game.tick + 1,
     save = "_autosave-" .. save_suffix .. ".zip",
-    player_index = player_index or 1
+    player_index = leaver and player_slot(leaver) or player_index or 1
   }
+  return true
+end
+
+-- Both players start on Factorio's main menu. "Load game" and "New game" there open a
+-- single-player world the other player cannot join, so tell the launcher, which reopens the
+-- same world for both (#28). A loaded world is read again from its own file; a new one has
+-- no file yet, so save it first. Never runs in multiplayer.
+local solo_checked = false
+local function announce_solo_world(tick)
+  solo_checked = true
+  if game.is_multiplayer() then return end
+  game.print({ "couch-coop.msg-opening-for-both" })
+  if tick <= 1 then
+    game.auto_save("couch-start")
+  end
+  pending_signal = { file = "couch-solo-ready.txt", tick = tick + 1, save = "_autosave-couch-start.zip", player_index = 1 }
 end
 
 local function handle_jump(player)
@@ -514,7 +529,7 @@ end)
 
 -- A new controller was plugged in during a split-screen session: the launcher's
 -- watcher sends "couch-rejoin" by UDP to the host (started with --enable-lua-udp).
--- Save, then every client closes and the join screen opens again with one more player.
+-- Save, then both games close and split screen opens again in the same world.
 script.on_event(defines.events.on_udp_packet_received, function(event)
   if event.payload == "couch-rejoin" then
     ensure_storage()
@@ -526,6 +541,7 @@ end)
 
 script.on_event(defines.events.on_tick, function(event)
   ensure_storage()
+  if not solo_checked then announce_solo_world(event.tick) end
   -- Only the host is started with --enable-lua-udp; elsewhere this does nothing.
   if event.tick % 15 == 0 then
     pcall(helpers.recv_udp)
@@ -620,11 +636,9 @@ remote.add_interface("couch_coop", {
     return p and toggle_camera(p) or false
   end,
   trigger_handover = function(player_index)
-    trigger_save_and_signal("couch-handover", "couch-handover-ready.txt", "couch-coop.msg-handover-saving", player_index or 1)
-    return true
+    return trigger_save_and_signal("couch-handover", "couch-handover-ready.txt", "couch-coop.msg-handover-saving", player_index or 1)
   end,
   trigger_quit = function(player_index)
-    trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", player_index or 1)
-    return true
+    return trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", player_index or 1)
   end
 })

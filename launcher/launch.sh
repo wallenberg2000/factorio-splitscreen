@@ -2,7 +2,7 @@
 # Main multi-client launcher + host handover supervisor (#1, #8, #10).
 #
 # Usage:
-#   ./launch.sh [--players 2|3] [--new] [--mode host|headless] [--resolution 1080p|4k] [--dry-run]
+#   ./launch.sh [--players 1|2] [--new] [--mode host|headless] [--resolution 1080p|4k] [--dry-run]
 #
 # Player 1 hosts by default (--host <save>); players 2..N join via --mp-connect 127.0.0.1.
 # When the host triggers "Leave & Handover" in couch-coop, this script detects the
@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
         --resolution) COUCH_RESOLUTION="$2"; shift 2 ;;
         --dry-run)    DRY_RUN=1; shift ;;
         -h|--help)
-            echo "Usage: $0 [--players 2|3] [--new|--continue] [--mode host|headless] [--resolution 1080p|4k] [--dry-run]"
+            echo "Usage: $0 [--players 1|2] [--new|--continue] [--mode host|headless] [--resolution 1080p|4k] [--dry-run]"
             exit 0
             ;;
         *)
@@ -41,8 +41,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ "$PLAYERS" -lt 1 || "$PLAYERS" -gt 3 ]]; then
-    echo "ERROR: --players must be 1, 2, or 3 (got $PLAYERS)" >&2
+if [[ "$PLAYERS" -lt 1 || "$PLAYERS" -gt 2 ]]; then
+    echo "ERROR: --players must be 1 or 2 (got $PLAYERS)" >&2
     exit 1
 fi
 
@@ -51,7 +51,7 @@ FACTORIO_BIN="$(find_factorio_bin)"
 
 # Prepare all player configs (re-enforcing seamless borderless & controller settings)
 for (( i=1; i<=PLAYERS; i++ )); do
-    ensure_player_env "$i" "$PLAYERS"
+    ensure_player_env "$i"
 done
 
 # Non-destructive merge with regular saves and mirror into each player's saves/ folder
@@ -65,6 +65,7 @@ if [[ -d "$REPO_MOD_DIR" ]]; then
 fi
 
 SAVE_FILE="$(resolve_save "$ACTION")"
+remember_world "$SAVE_FILE"
 echo "[launcher] Binary:  $FACTORIO_BIN"
 echo "[launcher] Players: $PLAYERS (mode=$MODE, res=$COUCH_RESOLUTION)"
 echo "[launcher] Save:    $SAVE_FILE"
@@ -109,7 +110,7 @@ wait_for_host_ready() {
 
 clear_signals() {
     local idx
-    for (( idx=1; idx<=3; idx++ )); do
+    for (( idx=1; idx<=2; idx++ )); do
         rm -f "$COUCH_PLAYERS_DIR/p${idx}/data/script-output/couch-handover-ready.txt" \
               "$COUCH_PLAYERS_DIR/p${idx}/data/script-output/couch-quit-ready.txt"
     done
@@ -181,7 +182,7 @@ stop_clients() {
     PIDS=()
 }
 
-# Build initial active player list: 1 2 [3]
+# Build initial active player list: 1 [2]
 ACTIVE_PLAYERS=()
 for (( i=1; i<=PLAYERS; i++ )); do
     ACTIVE_PLAYERS+=("$i")

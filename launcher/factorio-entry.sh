@@ -3,7 +3,7 @@
 #     <COUCH_HOME>/start.sh %command%
 # and start.sh runs this script with Steam's command for Factorio as arguments.
 #   0-1 controllers plugged in -> normal Factorio, exactly as without this project.
-#   2-3 controllers            -> split screen (join screen: everyone presses A, then Start).
+#   2 or more controllers      -> split screen for the first two (order: COUCH_SEAT_ORDER).
 # Anything unexpected falls back to normal Factorio.
 
 set -uo pipefail

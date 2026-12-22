@@ -61,30 +61,9 @@ find_factorio_bin() {
     return 1
 }
 
-# Compute per-player UI scale based on player index, total players, and TV output resolution.
-# Matches docs/DESIGN.md (#5):
-# - 1080p output (default): P1=1.0 (1920x540), P2/P3=1.0 in 2p (1920x540) or 0.75 in 3p (960x540).
-# - 4k output: all players get at least 1920x1080 -> 1.0 (or 1.25 if desired).
+# UI scale for a player. The PartyDeck wrapper sets COUCH_UI_SCALE from the real tile width.
 ui_scale_for_player() {
-    local player_idx="$1"
-    local total_players="$2"
-
-    # Allow explicit tile-width-based override (e.g. from PartyDeck wrapper)
-    if [[ -n "${COUCH_UI_SCALE:-}" ]]; then
-        printf '%s\n' "$COUCH_UI_SCALE"
-        return 0
-    fi
-
-    if [[ "$COUCH_RESOLUTION" == "4k" ]]; then
-        printf '1.0\n'
-        return 0
-    fi
-
-    if [[ "$total_players" -ge 3 && "$player_idx" -ge 2 ]]; then
-        printf '0.75\n'
-    else
-        printf '1.0\n'
-    fi
+    printf '%s\n' "${COUCH_UI_SCALE:-1.0}"
 }
 
 # Set or append a key=value under a specific [section] in an INI file.
@@ -155,13 +134,12 @@ player_username() {
 # on EVERY launch so in-game settings changes cannot break borders or layout.
 ensure_player_env() {
     local player_idx="$1"
-    local total_players="$2"
     local pdir="$COUCH_PLAYERS_DIR/p$player_idx"
     local pdata="$pdir/data"
     local cfg="$pdir/config.ini"
     local pjson="$pdata/player-data.json"
     local scale
-    scale="$(ui_scale_for_player "$player_idx" "$total_players")"
+    scale="$(ui_scale_for_player)"
 
     mkdir -p "$COUCH_SAVES_DIR" "$COUCH_MODS_DIR" "$COUCH_STATE_DIR" "$pdata/saves"
 
@@ -237,12 +215,11 @@ EOF
     fi
 }
 
-# Number of real game controllers plugged in. Steam's own virtual pads (vendor 28de:
-# Steam Input and the Deck's built-in controls) are not counted, the same rule PartyDeck
-# uses (pad_filter_type NoSteamInput). Prints 0 when nothing can be read.
 # Port player 1 hosts the game on (Factorio picks a random one when --host gets none).
 COUCH_GAME_PORT="${COUCH_GAME_PORT:-34197}"
 COUCH_UDP_PORT="${COUCH_UDP_PORT:-34300}"
+# Fixed port the joining game connects to; port-relay.py passes it on to the host.
+COUCH_RELAY_PORT="${COUCH_RELAY_PORT:-34198}"
 # Port the host actually opened, read from its log ("Hosting game at IP ADDR:({0.0.0.0:N})").
 # Factorio ignores --port with --host and picks a random port, so clients must look it up.
 host_port_from_log() {
@@ -252,21 +229,57 @@ host_port_from_log() {
     if [[ "$port" =~ ^[0-9]+$ ]]; then echo "$port"; else echo "$COUCH_GAME_PORT"; fi
 }
 
-count_pads() {
-    local n=0 ev name vendor props real
-    # Test hook: tests/session_watch_test.sh fakes the controller count.
-    if [[ -n "${COUCH_FAKE_PADS_FILE:-}" ]]; then cat "$COUCH_FAKE_PADS_FILE"; return 0; fi
-    for ev in /sys/class/input/event*; do
+# Which side each controller brand gets: first in this list = left (player 1). "Same brand,
+# same side, every time" (#24). Change the order here to swap sides.
+COUCH_SEAT_ORDER="${COUCH_SEAT_ORDER:-playstation xbox 8bitdo other}"
+
+# Brand of a controller from its USB/Bluetooth vendor id and name. The name goes first for
+# 8BitDo, because those pads report another maker's id in some modes.
+pad_brand() {
+    local vendor="$1" name="$2"
+    case "$name" in *8[Bb]it[Dd]o*) echo 8bitdo; return ;; esac
+    case "$vendor" in
+        2dc8) echo 8bitdo ;;
+        054c) echo playstation ;;
+        045e) echo xbox ;;
+        *)    echo other ;;
+    esac
+}
+
+# Real game controllers in seat order, one per line: "<event node> <brand> <name>".
+# Steam's own virtual pads (vendor 28de: Steam Input and the Deck's built-in controls) are
+# left out, the same rule PartyDeck uses (pad_filter_type NoSteamInput). Two pads of the
+# same brand are ordered by their unique id, not by which one connected first.
+list_pads() {
+    local sys="${COUCH_SYS_INPUT:-/sys/class/input}"
+    local ev node name vendor uniq props real brand rank b i
+    for ev in "$sys"/event*; do
         [[ -e "$ev" ]] || continue
-        name="$(basename "$ev")"
+        node="$(basename "$ev")"
         vendor="$(cat "$ev/device/id/vendor" 2>/dev/null || echo 0000)"
         [[ "$vendor" == "28de" ]] && continue
         # Virtual devices (gamescope, uinput, ...) appear while the game runs; only count real ones.
         # (Bluetooth pads live under virtual/misc/uhid and are real.)
         real="$(readlink -f "$ev" 2>/dev/null)"
         [[ "$real" == */devices/virtual/* && "$real" != */virtual/misc/uhid/* ]] && continue
-        props="$(udevadm info -q property -n "/dev/input/$name" 2>/dev/null || true)"
-        [[ "$props" == *"ID_INPUT_JOYSTICK=1"* ]] && n=$(( n + 1 ))
-    done
-    printf '%s\n' "$n"
+        props="$(udevadm info -q property -n "/dev/input/$node" 2>/dev/null || true)"
+        [[ "$props" == *"ID_INPUT_JOYSTICK=1"* ]] || continue
+        name="$(cat "$ev/device/name" 2>/dev/null || true)"
+        uniq="$(cat "$ev/device/uniq" 2>/dev/null || true)"
+        [[ -n "$uniq" ]] || uniq="$(cat "$ev/device/phys" 2>/dev/null || true)"
+        brand="$(pad_brand "$vendor" "$name")"
+        rank=9; i=0
+        for b in $COUCH_SEAT_ORDER; do
+            [[ "$b" == "$brand" ]] && rank=$i
+            i=$(( i + 1 ))
+        done
+        printf '%s\t%s\t%s\t%s\t%s\n' "$rank" "${uniq:--}" "$node" "$brand" "$name"
+    done | sort -t $'\t' -k1,1n -k2,2 -k3,3V | cut -f3- | tr '\t' ' '
+}
+
+# Number of real game controllers plugged in. Prints 0 when nothing can be read.
+count_pads() {
+    # Test hook: tests/session_watch_test.sh fakes the controller count.
+    if [[ -n "${COUCH_FAKE_PADS_FILE:-}" ]]; then cat "$COUCH_FAKE_PADS_FILE"; return 0; fi
+    list_pads | wc -l | tr -d ' '
 }
