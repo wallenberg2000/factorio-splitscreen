@@ -97,10 +97,15 @@ if [[ -n "${GseSavePath:-}" ]]; then
     ini_set "$GseSavePath/settings/configs.user.ini" "user::general" "account_name" "$USERNAME"
 fi
 
-touch "$ALIVE_FILE"
+# For layout.sh (fullscreen for one player) and the sound mixer.
+printf '%s %s %s\n' "${DISPLAY:-:0}" "$TILE_WIDTH" "$TILE_HEIGHT" > "$COUCH_STATE_DIR/seat-p$PLAYER_IDX"
+export SDL_AUDIO_DEVICE_APP_NAME="Factorio seat $PLAYER_IDX" SDL_APP_NAME="Factorio seat $PLAYER_IDX"
+
+touch "$ALIVE_FILE" "$COUCH_STATE_DIR/games-started"
 
 GAME_PID=""
 RELAY_PID=""
+BACKDROP_PID=""
 LOG_SKIP=0          # lines of our game log that belong to an earlier phase
 
 game_alive() { [[ -n "$GAME_PID" ]] && kill -0 "$GAME_PID" 2>/dev/null; }
@@ -159,6 +164,7 @@ cleanup() {
     rm -f "$ALIVE_FILE"
     stop_relay
     stop_game
+    [[ -n "$BACKDROP_PID" ]] && kill "$BACKDROP_PID" 2>/dev/null || true
     release_host
 }
 trap cleanup EXIT
@@ -179,6 +185,10 @@ picked_save() {
     mv -f "$start" "$new"
     printf '%s\n' "$new"
 }
+
+# While seats.py runs, Leave only hides a game, and seats.py handles the mod's leave signal.
+# Without it (no virtual controllers possible) the leaving game is closed, as below.
+seats_active() { [[ -f "$COUCH_STATE_DIR/seats-active" ]]; }
 
 PHASE="menu"
 SAVE_FILE=""
@@ -249,7 +259,7 @@ phase_host() {
             PHASE="exit"; return 0
         fi
         sig="$OWN_OUT/couch-handover-ready.txt"
-        if [[ -f "$sig" ]]; then
+        if [[ -f "$sig" ]] && ! seats_active; then
             leaving="$(sed -n 's/^player_index=\([0-9]*\).*/\1/p' "$sig" | head -n 1)"
             if [[ "${leaving:-$PLAYER_IDX}" == "$PLAYER_IDX" ]]; then
                 say "Leaving; the other player takes over."
@@ -306,7 +316,7 @@ phase_join() {
             [[ -f "$out/couch-rejoin-ready.txt" ]] && touch "$COUCH_STATE_DIR/rejoin-requested"
             PHASE="exit"; return 0
         fi
-        if [[ -f "$sig" ]]; then
+        if [[ -f "$sig" ]] && ! seats_active; then
             leaving="$(sed -n 's/^player_index=\([0-9]*\).*/\1/p' "$sig" | head -n 1)"
             if [[ "$leaving" == "$PLAYER_IDX" ]]; then
                 say "Leaving; player $OTHER_IDX plays on."
@@ -366,6 +376,12 @@ if [[ "${START_MODE:-menu}" == "new" || "${START_MODE:-menu}" == "rejoin" ]] && 
         PHASE="join"
         [[ -n "$(current_host)" ]] || PHASE="menu"
     fi
+fi
+
+# Must be there before the first game window: see backdrop.py.
+if command -v python3 >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
+    python3 "$LAUNCHER_DIR/backdrop.py" "$TILE_WIDTH" "$TILE_HEIGHT" &
+    BACKDROP_PID=$!
 fi
 
 while [[ "$PHASE" != "exit" ]]; do

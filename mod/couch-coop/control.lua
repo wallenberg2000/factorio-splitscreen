@@ -159,11 +159,17 @@ local function player_slot(player)
   return player.name == "Player2" and 2 or 1
 end
 
+-- Seats whose player is away (pressed Leave, or their controller is off): 0 = nobody, 1, 2.
+-- Their game keeps running unseen, so they stay connected; the launcher's seats.py tells us.
+local function is_away(player)
+  return (storage.away or 0) == player_slot(player)
+end
+
 -- This player's tile position (1 = left, 2 = right) and the number of connected players.
 local function player_tile_position(player)
   local pos, count = 1, 0
   for _, p in pairs(game.connected_players) do
-    if p.valid then
+    if p.valid and (p.index == player.index or not is_away(p)) then
       count = count + 1
       if p.index ~= player.index then
         local mine, theirs = player_slot(player), player_slot(p)
@@ -531,6 +537,20 @@ end)
 -- watcher sends "couch-rejoin" by UDP to the host (started with --enable-lua-udp).
 -- Save, then both games close and split screen opens again in the same world.
 script.on_event(defines.events.on_udp_packet_received, function(event)
+  local away = tonumber(string.match(event.payload, "^couch%-away ([012])$"))
+  if away then
+    ensure_storage()
+    if (storage.away or 0) ~= away then
+      storage.away = away
+      game.print({ away == 0 and "couch-coop.msg-player-back" or "couch-coop.msg-player-away" })
+      update_all_minimaps()
+    end
+    return
+  end
+  if event.payload == "couch-quit" then
+    trigger_save_and_signal("couch-quit", "couch-quit-ready.txt", "couch-coop.msg-quit-saving", 1)
+    return
+  end
   if event.payload == "couch-rejoin" then
     ensure_storage()
     if not pending_signal then
@@ -538,6 +558,15 @@ script.on_event(defines.events.on_udp_packet_received, function(event)
     end
   end
 end)
+
+-- Nothing can hurt the character of a player who is away.
+script.on_event(defines.events.on_entity_damaged, function(event)
+  local character = event.entity
+  local player = character.valid and character.player
+  if player and is_away(player) then
+    character.health = character.health + event.final_damage_amount
+  end
+end, { { filter = "type", type = "character" } })
 
 script.on_event(defines.events.on_tick, function(event)
   ensure_storage()

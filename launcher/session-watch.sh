@@ -34,7 +34,16 @@ sent_at=0
 idle_polls=0
 
 while kill -0 "$KWIN_PID" 2>/dev/null; do
-    sleep 2
+    # Both players' wrappers have finished: back to Steam at once, not after a look at
+    # PartyDeck's own menu.
+    for (( i=0; i<4; i++ )); do
+        sleep 0.5
+        if (( seen_game == 1 )) && [[ -f "$COUCH_STATE_DIR/games-started" ]] \
+            && ! compgen -G "$COUCH_STATE_DIR/alive-p*" >/dev/null; then
+            [[ -f "$COUCH_STATE_DIR/rejoin-requested" ]] && end_session "rejoin"
+            end_session "everyone quit"
+        fi
+    done
     if game_running; then
         idle_polls=0
         pads="$(count_pads)"
@@ -46,7 +55,9 @@ while kill -0 "$KWIN_PID" 2>/dev/null; do
         # A controller that leaves lowers the baseline, so plugging it back in counts as new.
         (( pads < baseline )) && baseline="$pads"
         # Not answered within 20 s (the mod was just saving, or the world was loading): ask again.
-        if (( baseline < 2 && pads > baseline && SECONDS - sent_at >= 20 )); then
+        # With seats.py a returning controller just works again.
+        if [[ ! -f "$COUCH_STATE_DIR/seats-active" ]] \
+            && (( baseline < 2 && pads > baseline && SECONDS - sent_at >= 20 )); then
             more_polls=$(( more_polls + 1 ))
             # Wait about 4 s so a Bluetooth pad has finished connecting.
             if (( more_polls >= 2 )); then

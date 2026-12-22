@@ -155,6 +155,13 @@ ensure_player_env() {
         ln -s "$COUCH_MODS_DIR" "$pdata/mods"
     fi
 
+    # Without this first line Factorio calls the file invalid and asks on the main menu
+    # whether to reset it.
+    if ! head -n 1 "$cfg" 2>/dev/null | grep -q "^; version="; then
+        { echo "; version=13"; cat "$cfg" 2>/dev/null || true; } > "$cfg.tmp"
+        mv -f "$cfg.tmp" "$cfg"
+    fi
+
     # Enforce paths, controller mode, seamless borderless fullscreen inside gamescope,
     # per-player UI scale, Deck graphics preset, and frequent autosaves.
     ini_set "$cfg" "path" "read-data" "__PATH__executable__/../../data"
@@ -213,6 +220,34 @@ EOF
             mv "$tmp_pjson" "$pjson"
         fi
     fi
+    quiet_main_menu "$pjson"
+}
+
+# Nothing in front of the main menu: no "Updated to version ..." page, no expansion advert.
+quiet_main_menu() {
+    local bin info
+    command -v python3 >/dev/null 2>&1 || return 0
+    bin="$(find_factorio_bin 2>/dev/null)" || return 0
+    info="$(dirname "$bin")/../../data/base/info.json"
+    [[ -f "$info" ]] || return 0
+    python3 - "$1" "$info" <<'PY' || true
+import json, os, sys
+path, info = sys.argv[1:3]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+    version = json.load(open(info, encoding="utf-8"))["version"]
+except (OSError, ValueError, KeyError):
+    sys.exit(0)
+last = data.get("last-played-version") or {}
+if last.get("game_version") == version and data.get("hide-advert") == "true":
+    sys.exit(0)
+data["last-played-version"] = {"game_version": version, "build_version": 0,
+                               "build_mode": "steam", "platform": "linux64"}
+data["hide-advert"] = "true"
+with open(path + ".tmp", "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+os.replace(path + ".tmp", path)
+PY
 }
 
 # Port player 1 hosts the game on (Factorio picks a random one when --host gets none).
@@ -251,6 +286,7 @@ pad_brand() {
 # left out, the same rule PartyDeck uses (pad_filter_type NoSteamInput). Two pads of the
 # same brand are ordered by their unique id, not by which one connected first.
 list_pads() {
+    local -x LD_PRELOAD=""      # Steam's overlay makes every small command below slow
     local sys="${COUCH_SYS_INPUT:-/sys/class/input}"
     local ev node name vendor uniq props real brand rank b i
     for ev in "$sys"/event*; do
