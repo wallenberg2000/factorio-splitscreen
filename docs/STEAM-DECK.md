@@ -65,7 +65,7 @@ virtual controllers and reads the real ones.
 ## Step 5: Play!
 
 1. Turn on 2 controllers, then start **Factorio** from its normal Steam tile. A third controller is ignored.
-   - Updates are checked first (a few seconds; starts right away when offline).
+   - Updates are checked first (a few seconds; starts right away when offline) and used at once.
 2. Both halves open on Factorio's **main menu**, without pressing anything. (If the PartyDeck join screen shows
    instead: both press **A**, then **Start**.)
    - The same brand always gets the same side: PlayStation, Xbox, 8BitDo, then others, from left to right. To

@@ -19,10 +19,19 @@ START_MODE="menu"
 [[ "${1:-}" == "--new" ]] && START_MODE="new"
 
 # 1. Auto-update (never blocks launch if offline or if GitHub fails)
+version_before="$(readlink -f "$CURRENT_DIR" || true)"
 if [[ -x "$CURRENT_DIR/launcher/update.sh" ]]; then
     "$CURRENT_DIR/launcher/update.sh" || true
 elif [[ -x "$COUCH_HOME/launcher/update.sh" ]]; then
     "$COUCH_HOME/launcher/update.sh" || true
+fi
+
+# Updated: go on with the new version's own start script, not with this old one. Only once,
+# so it can never keep restarting itself.
+if [[ -z "${COUCH_RESTARTED:-}" && -x "$CURRENT_DIR/launcher/gaming-mode.sh" &&
+      "$(readlink -f "$CURRENT_DIR" || true)" != "$version_before" ]]; then
+    export COUCH_RESTARTED=1
+    exec "$CURRENT_DIR/launcher/gaming-mode.sh" "$@"
 fi
 
 # Re-resolve current directory after potential update

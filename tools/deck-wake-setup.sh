@@ -1,31 +1,29 @@
 #!/usr/bin/env bash
-# Runs on the Deck as root (tools/wake-deck.ps1 -Setup does that): let the home Wi-Fi wake the
-# Deck from sleep (#30), but only when it goes to sleep on the charger or dock, to save battery.
-# SteamOS keeps /etc/systemd/system/*.service and *.wants across its updates.
-# Undo: sudo systemctl disable --now deck-wake.service
+# Runs on the Deck as root (tools/wake-deck.ps1 -Setup does that): let the network cable in the
+# dock wake the Deck from sleep (#30). Away from the dock nothing listens, so no battery is used.
+# Also switches Wi-Fi wake-up off: with it on, the Deck froze during a night asleep.
+# Exit code 3: Wi-Fi wake-up is off, but there is no cable to use.
 set -euo pipefail
-UNIT=/etc/systemd/system/deck-wake.service
 
-on_power() { grep -qx 1 /sys/class/power_supply/ACAD/online; }
+while IFS=: read -r uuid type; do
+  [ "$type" = 802-11-wireless ] || continue
+  nmcli connection modify "$uuid" 802-11-wireless.wake-on-wlan default
+done < <(nmcli -t -f UUID,TYPE connection show)
+iw phy phy0 wowlan disable || true
+if [ -e /etc/systemd/system/deck-wake.service ]; then
+  systemctl disable --quiet deck-wake.service
+  rm /etc/systemd/system/deck-wake.service
+  systemctl daemon-reload
+fi
+echo "Wake-up over Wi-Fi is off."
 
-on_power || { echo "Put the Deck on its dock or charger first, then run this again."; exit 1; }
-iw phy phy0 info | grep -q "wake up on magic packet" || { echo "This Wi-Fi chip cannot do it."; exit 1; }
-
-cat > "$UNIT" <<'UNITEND'
-[Unit]
-Description=Wake over Wi-Fi from sleep, only when on power
-Before=sleep.target
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'if grep -qx 1 /sys/class/power_supply/ACAD/online; then iw phy phy0 wowlan enable magic-packet; else iw phy phy0 wowlan disable; fi; iw phy phy0 wowlan show'
-
-[Install]
-WantedBy=sleep.target
-UNITEND
-systemctl daemon-reload
-systemctl enable --quiet deck-wake.service
-
-echo "Wake-up over Wi-Fi is on. The Deck now goes to sleep for the test."
+cable="$(nmcli -t -f UUID,TYPE connection show --active | sed -n 's/:802-3-ethernet$//p' | head -n 1)"
+if [ -z "$cable" ]; then
+  echo "No network cable found in the dock. Plug one in and run this again to use and test it."
+  exit 3
+fi
+nmcli connection modify "$cable" 802-3-ethernet.wake-on-lan magic
+nmcli connection up "$cable" >/dev/null
+echo "Wake-up over the cable is on. The Deck now goes to sleep for the test."
 # It wakes by itself after 4 minutes if the signal does not work.
 systemd-run --quiet --collect --on-active=10 /bin/sh -c 'rtcwake -m no -s 240 && systemctl suspend'

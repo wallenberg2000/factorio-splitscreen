@@ -1,8 +1,8 @@
-# Wakes the sleeping Steam Deck over the home network (#30).
+# Wakes the sleeping Steam Deck through the network cable in its dock (#30).
 #   wake-deck.ps1          send the wake signal and wait until the Deck answers
 #   wake-deck.ps1 -Setup   switch it on (asks for the password of the Deck), then test it once
-# It only wakes a Deck that went to sleep on its dock or charger, to save battery.
-# The Wi-Fi address is in tools/deck.local (git-ignored: this repo is mirrored to a public one).
+# Wi-Fi is not used: with Wi-Fi wake-up on, the Deck froze during a night asleep (2026-12-22).
+# The address of the dock's network port is in tools/deck.local (git-ignored: this repo is mirrored to a public one).
 param([switch]$Setup)
 $deck = 'deck@steamdeck'
 $key = "$HOME\.ssh\pi_key"
@@ -44,6 +44,7 @@ if ($Setup) {
     scp -q -i $key "$PSScriptRoot\deck-wake-setup.sh" "${deck}:deck-wake-setup.sh"
     Write-Host 'Type the password of the Deck (nothing shows while you type):'
     ssh -t -i $key $deck 'sudo bash deck-wake-setup.sh'
+    if ($LASTEXITCODE -eq 3) { exit 3 }
     if ($LASTEXITCODE -ne 0) { Write-Host 'Setup did not finish.'; exit 1 }
     Write-Host 'Testing, takes about 2 minutes...'
     Start-Sleep 40
@@ -57,5 +58,5 @@ if ($Setup) {
     exit 1
 }
 if (Wait-Awake 60) { exit 0 }
-Write-Host 'No answer. It only works from sleep on the home Wi-Fi with power connected, not when the Deck is switched off.'
+Write-Host 'No answer. It only works from sleep, on the dock with a network cable in it, not when the Deck is switched off.'
 exit 1
