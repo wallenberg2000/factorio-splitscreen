@@ -111,5 +111,38 @@ check "P2 stays Player2" "Player2" "$(player_username 2)"
 COUCH_SYNC_VANILLA_SAVES=0
 check "P1 falls back when vanilla sync disabled" "Player1" "$(player_username 1)"
 
+echo "quit_saves_per_world"
+COUCH_SYNC_VANILLA_SAVES=1
+Q="_autosave-couch-quit.zip"
+rm -rf "$S" "$P" "$V" "$COUCH_STATE_DIR"; mkdir -p "$S" "$P/p1/data/saves" "$P/p2/data/saves" "$V"
+AGE=100
+quit_world() { # file that was loaded, content, seat of the host
+    remember_world "$1"
+    printf '%s' "$2" > "$P/p$3/data/saves/tmpquit"
+    touch -d "@$(( NOW - AGE ))" "$P/p$3/data/saves/tmpquit"; AGE=$(( AGE - 10 ))
+    mv -f "$P/p$3/data/saves/tmpquit" "$P/p$3/data/saves/$Q"
+    sync_host_saves_to_canonical "$3" 2>/dev/null; sync_saves_before_launch 2>/dev/null
+}
+printf 'old-quit' > "$S/$Q"; touch -d "@$(( NOW - 5000 ))" "$S/$Q"
+printf 'own-save' > "$S/A.zip"; touch -d "@$(( NOW - 4000 ))" "$S/A.zip"
+sync_saves_before_launch
+quit_world "$S/A.zip" A1 1
+quit_world "$S/B.zip" B1 2
+quit_world "$S/A (split screen).zip" A2 1
+for d in "$S" "$P/p1/data/saves" "$P/p2/data/saves" "$V"; do
+    check "A is newest in ${d#"$TMP"/}" A2 "$(cat "$d/A (split screen).zip" 2>/dev/null)"
+    check "B is kept in ${d#"$TMP"/}" B1 "$(cat "$d/B (split screen).zip" 2>/dev/null)"
+done
+check "own named save is untouched" own-save "$(cat "$S/A.zip")"
+check "older quit save is kept" old-quit "$(cat "$S/$Q")"
+check "no double suffix" no "$([[ -f "$S/A (split screen) (split screen).zip" ]] && echo yes || echo no)"
+remember_world "$S/_autosave3.zip"
+check "unnamed autosave gets a new name" yes "$([[ "$(cat "$COUCH_STATE_DIR/world-name")" == world-* ]] && echo yes || echo no)"
+remember_world "$S/B.zip"; remember_world "$S/_autosave-couch-handover.zip"
+check "handover keeps the world's name" B "$(cat "$COUCH_STATE_DIR/world-name")"
+printf 'crash' > "$P/p1/data/saves/new"; mv -f "$P/p1/data/saves/new" "$P/p1/data/saves/$Q"
+sync_saves_before_launch 2>/dev/null
+check "crash before renaming: found at next launch" crash "$(cat "$S/B (split screen).zip")"
+
 if (( fail )); then echo "=== saves tests FAILED ===" >&2; exit 1; fi
 echo "=== saves tests PASSED ==="

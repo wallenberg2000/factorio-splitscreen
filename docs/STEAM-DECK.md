@@ -1,6 +1,6 @@
-# Steam Deck Setup Guide (2–3 Players, Docked to a 4K TV)
+# Steam Deck Setup Guide (2 Players, Docked to a 4K TV)
 
-This guide sets up seamless, borderless 2–3 player split-screen Factorio on a Steam Deck docked to a TV.
+This guide sets up seamless, borderless two-player split-screen Factorio on a Steam Deck docked to a TV.
 You only need Desktop Mode **once** — after that, everything runs from a single Gaming Mode shortcut with controllers only, and updates arrive automatically.
 
 ---
@@ -9,7 +9,7 @@ You only need Desktop Mode **once** — after that, everything runs from a singl
 
 - A **Steam Deck** (SteamOS 3.8.1+ recommended) + dock connected to your **4K TV**.
 - **Factorio 2.x** installed on the Deck (via Steam; standalone DRM-free Linux build from factorio.com is supported as a fallback if needed).
-- **2 or 3 external controllers** (Xbox, PlayStation, or 8BitDo — even two or three of the exact same model work).
+- **2 external controllers** (Xbox, PlayStation, or 8BitDo — even two of the exact same model work).
 - An internet connection for the one-time install (offline play works afterwards).
 
 ---
@@ -34,7 +34,7 @@ This creates `~/factorio-splitscreen/`, downloads the latest release and the pin
 SteamOS, and sets up Steam:
 
 - **Factorio's own Steam tile** gets the launch options `~/factorio-splitscreen/start.sh %command%`. With one
-  controller (or none) Factorio starts exactly as before; with 2–3 controllers it opens split screen.
+  controller (or none) Factorio starts exactly as before; with 2 controllers it opens split screen.
 - A **Factorio Split-Screen (New World)** shortcut starts split screen on a fresh world (old saves are kept).
 
 Nothing outside your home folder is changed, so SteamOS updates never wipe it. If Steam was still running, the
@@ -53,35 +53,37 @@ virtual controllers and reads the real ones.
 ## Step 4: Pair your controllers & dock to the TV
 
 1. Dock the Steam Deck to your **4K TV**.
-   - **Recommended TV output:** Under **Settings → Display**, `1920x1080 @ 60Hz` gives the best performance for 2–3 simultaneous Factorio clients while upscaling cleanly to 4K. (You can also test native `3840x2160` if your base is small.)
-2. Pair **2 or 3 external controllers** via **Settings → Bluetooth** (or plug them into the dock via USB):
+   - **Recommended TV output:** Under **Settings → Display**, `1920x1080 @ 60Hz` gives the best performance for two simultaneous Factorio clients while upscaling cleanly to 4K. (You can also test native `3840x2160` if your base is small.)
+2. Pair **2 external controllers** via **Settings → Bluetooth** (or plug them into the dock via USB):
    - **Xbox controllers:** Hold the sync button until the Xbox logo flashes rapidly, then pair.
    - **PlayStation (DualSense / DualShock 4):** Hold **Create/Share + PS** until the lightbar blinks rapidly, then pair.
    - **8BitDo controllers:** Use **XInput mode** (usually `X + Start` or mode switch `X`) for the most reliable button prompts; Switch mode (`Y + Start`) also works.
-   - **Duplicate models:** Two or three identical pads work fine — PartyDeck isolates each controller per Linux input device (`/dev/input/event*` + `hidraw`) using bubblewrap, not by vendor/product ID.
+   - **Duplicate models:** Two identical pads work fine — PartyDeck isolates each controller per Linux input device (`/dev/input/event*` + `hidraw`) using bubblewrap, not by vendor/product ID.
 
 ---
 
 ## Step 5: Play!
 
-1. Turn on 2–3 controllers, then start **Factorio** from its normal Steam tile.
+1. Turn on 2 controllers, then start **Factorio** from its normal Steam tile. A third controller is ignored.
    - Updates are checked first (a few seconds; starts right away when offline).
-2. The join screen opens: **every player presses A**, then anyone presses **Start**.
-3. **Someone wants to join mid-game?** Turn on their controller. The game saves, everyone's window closes, and the
-   join screen opens again: everyone presses **A**, then **Start**, and you continue where you were. A controller
-   that lost its connection works the same way: turn it back on.
-4. **Seamless borderless layout:**
-   - **2 players:** Top and bottom (`1920x540` each at 100% UI scale on 1080p, or `3840x1080` on 4K).
-   - **3 players:** Player 1 on top (`1920x540` at 100% UI scale), Players 2 & 3 on the bottom (`960x540` each at 75% UI scale).
-   - Windows have no borders or title bars, and every launch sets the layout again.
+2. Both halves open on Factorio's **main menu**, without pressing anything. (If the PartyDeck join screen shows
+   instead: both press **A**, then **Start**.)
+   - The same brand always gets the same side: PlayStation, Xbox, 8BitDo, then others, from left to right. To
+     change it, put for example `COUCH_SEAT_ORDER="8bitdo playstation xbox other"` in
+     `~/factorio-splitscreen/settings.env`.
+3. **Either player loads or starts a world.** That game reopens for both, and the other player joins by itself. Go
+   back to the main menu to pick another one.
+4. **A controller went off, or someone takes a break?** After 10 seconds the other player gets the whole screen. Their
+   game keeps running and their character cannot be hurt. Turn the controller back on and both halves are back within
+   about a second, without loading.
 5. **Playing together (`couch-coop` mod):**
-   - Players 2 & 3 spawn right next to Player 1 with starter items.
+   - A new player spawns right next to the other one with starter items.
    - Use the compact top-left Co-op bar:
      - **Jump:** Teleport next to another player if you get separated.
      - **Cam:** Toggle a small read-only camera window following another player.
-     - **Leave:** Saves the world (`_autosave-couch-handover.zip`) and hands hosting over to Player 2 so the others keep playing.
-     - **Save & Quit:** Saves the world cleanly before closing all clients (recommended instead of force-closing, since `--host` does not auto-save on window close; regular autosaves also run every 10 minutes).
-6. **Continuing next time:** Just start Factorio again with 2–3 controllers on: it loads the newest split-screen save.
+     - **Leave:** The other player gets the whole screen. Press **A** or **Start** to come back.
+     - **Save & Quit:** Saves the world as `<world> (split screen)` and closes both (recommended instead of force-closing, since `--host` does not auto-save on window close; regular autosaves also run every 5 minutes).
+6. **Continuing next time:** Start Factorio again with 2 controllers on and load `<world> (split screen)`.
    When everyone has quit, Steam goes back to the library by itself.
 
 ---
@@ -97,9 +99,12 @@ By default, the launcher uses your Steam install of Factorio (and PartyDeck's Go
 
 ## Troubleshooting
 
+- **No minimap when opening a split-screen save in normal Factorio:** the split-screen mod hides Factorio's own
+  minimap and draws a shared one. Saves made with **Save & Quit** have it switched on again; saves made by hand from
+  Factorio's own menu don't. Use Save & Quit for worlds you also play alone.
 - **One controller moves two characters:** PartyDeck must read only real controllers. Its default setting ignores Steam's virtual ones; check that it was not changed in PartyDeck's settings.
-- **Players 2 or 3 get "Username already taken" or "User verification missing":** Make sure `use_goldberg` is enabled in `partydeck/handler.json` (default), or switch to the standalone Factorio build above.
-- **Game feels sluggish with 3 players:** Check **Settings → Display** is set to `1920x1080` (not native 4K), and optionally cap FPS to 30 in the Deck's Quick Access Menu (`...` button → Performance).
+- **The second player gets "Username already taken" or "User verification missing":** Make sure `use_goldberg` is enabled in `partydeck/handler.json` (default), or switch to the standalone Factorio build above.
+- **Game feels sluggish:** Check **Settings → Display** is set to `1920x1080` (not native 4K), and optionally cap FPS to 30 in the Deck's Quick Access Menu (`...` button → Performance).
 - **An update broke something (rollback):** In Desktop Mode Konsole, run:
   ```bash
   ~/factorio-splitscreen/current/launcher/update.sh --rollback

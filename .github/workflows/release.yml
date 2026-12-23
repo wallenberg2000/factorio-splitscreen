@@ -19,10 +19,12 @@ jobs:
         run: |
           set -euo pipefail
           for f in install.sh launcher/*.sh partydeck/*.sh; do bash -n "$f"; done
-          python3 -m py_compile launcher/steam-shortcut.py
+          python3 -m py_compile launcher/steam-shortcut.py launcher/port-relay.py launcher/autojoin.py launcher/seats.py launcher/backdrop.py
           python3 -c "import json; json.load(open('manifest.json')); json.load(open('partydeck/handler.json'))"
           bash launcher/tests/saves_test.sh
           bash launcher/tests/session_watch_test.sh
+          bash launcher/tests/wrapper_test.sh
+          python3 launcher/tests/seats_test.py   # skips itself without /dev/uinput
 
       - name: Package release archive
         env:

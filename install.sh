@@ -72,7 +72,7 @@ DESKTOP_FILE="$DESKTOP_DIR/factorio-splitscreen.desktop"
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Name=Factorio Split-Screen
-Comment=2-3 player seamless borderless couch co-op Factorio (Continue last world)
+Comment=Two-player seamless borderless couch co-op Factorio
 Exec=$COUCH_HOME/current/launcher/gaming-mode.sh
 Type=Application
 Categories=Game;
@@ -84,7 +84,7 @@ DESKTOP_NEW_FILE="$DESKTOP_DIR/factorio-splitscreen-new.desktop"
 cat > "$DESKTOP_NEW_FILE" <<EOF
 [Desktop Entry]
 Name=Factorio Split-Screen (New World)
-Comment=Start a fresh 2-3 player couch co-op Factorio world (keeps old saves)
+Comment=Start a fresh two-player couch co-op Factorio world (keeps old saves)
 Exec=$COUCH_HOME/current/launcher/gaming-mode.sh --new
 Type=Application
 Categories=Game;
@@ -125,7 +125,7 @@ echo ""
 echo "=== Install complete! ==="
 if [[ "$STEAM_DONE" == yes ]]; then
     echo "Done. Start Factorio from its normal Steam tile: 1 controller plays normal Factorio,"
-    echo "2-3 controllers open split screen. Updates install themselves at launch."
+    echo "2 controllers open split screen. Updates install themselves at launch."
     exit 0
 fi
 echo "Next (one-time) steps in Desktop Mode:"
@@ -133,5 +133,5 @@ echo "  1. Open Steam -> Games -> Add a Non-Steam Game -> pick 'Factorio Split-S
 echo "     (or browse to $COUCH_HOME/current/launcher/gaming-mode.sh)."
 echo "  2. In Steam, right-click 'Factorio Split-Screen' -> Properties -> Controller"
 echo "     -> set 'Override for Factorio Split-Screen' to 'Disable Steam Input'."
-echo "  3. Return to Gaming Mode, dock to your 4K TV, connect 2-3 controllers, and launch!"
+echo "  3. Return to Gaming Mode, dock to your 4K TV, connect 2 controllers, and launch!"
 echo "     Future updates happen automatically when you start the shortcut."

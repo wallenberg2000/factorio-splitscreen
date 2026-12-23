@@ -50,7 +50,7 @@ copy_if_newer() {
 skip_vanilla_sync() {
     local base="$1"
     case "$base" in
-        _autosave-couch-handover.zip|_autosave-couch-rejoin.zip) return 0 ;;
+        _autosave-couch-handover.zip|_autosave-couch-rejoin.zip|_autosave-couch-start.zip) return 0 ;;
         _autosave[0-9]*.zip) return 0 ;;
         *) return 1 ;;
     esac
@@ -77,6 +77,60 @@ record_synced_saves() {
     mv -f "$tmp" "$manifest"
 }
 
+# --- One quit save per world (#27) -------------------------------------------------------
+# The mod always saves as _autosave-couch-quit.zip; it cannot see which file it was loaded
+# from. The launcher remembers the world's name in $COUCH_STATE_DIR/world-name (also through
+# handovers and rejoins) and gives the quit save that name once the game has closed.
+COUCH_QUIT_SUFFIX=" (split screen)"
+
+# Remember which world is being played. Handover/rejoin saves belong to the world that is
+# already running, so they leave the name alone; other autosaves get a new, unique name.
+remember_world() {
+    local base
+    base="$(basename "$1" .zip)"
+    base="${base%"$COUCH_QUIT_SUFFIX"}"
+    mkdir -p "$COUCH_STATE_DIR"
+    case "$base" in
+        _autosave-couch-handover|_autosave-couch-rejoin)
+            [[ -s "$COUCH_STATE_DIR/world-name" ]] && return 0
+            base="$(new_world_name)" ;;
+        _autosave*|"")
+            base="$(new_world_name)" ;;
+    esac
+    printf '%s\n' "$base" > "$COUCH_STATE_DIR/world-name"
+}
+
+# "world-<date>-<time>", with a number added if that name is taken.
+new_world_name() {
+    local stamp name n=2
+    stamp="world-$(date +%Y%m%d-%H%M%S)"
+    name="$stamp"
+    while [[ -e "$COUCH_SAVES_DIR/$name.zip" || -e "$COUCH_SAVES_DIR/$name$COUCH_QUIT_SUFFIX.zip" ]]; do
+        name="$stamp-$n"; n=$(( n + 1 ))
+    done
+    printf '%s\n' "$name"
+}
+
+# Rename quit saves that are still called _autosave-couch-quit.zip in a player's folder to
+# "<world> (split screen).zip". Must run after the game closed and before any sync. A file
+# that is only a copy of the shared one (from before this rule) is left alone. Also runs at
+# launch, so a crash between saving and renaming loses nothing.
+name_quit_saves() {
+    local quit="_autosave-couch-quit.zip" old f world
+    old="$COUCH_SAVES_DIR/$quit"
+    for f in "$COUCH_PLAYERS_DIR"/p*/data/saves/"$quit"; do
+        [[ -f "$f" ]] || continue
+        if [[ -f "$old" ]]; then
+            [[ "$f" -ef "$old" ]] && continue
+            (( $(file_mtime "$f") > $(file_mtime "$old") )) || continue
+        fi
+        world="$(cat "$COUCH_STATE_DIR/world-name" 2>/dev/null || true)"
+        [[ -n "$world" ]] || world="$(new_world_name)"
+        mv -f "$f" "$(dirname "$f")/$world$COUCH_QUIT_SUFFIX.zip"
+        echo "[saves] Quit save is now \"$world$COUCH_QUIT_SUFFIX\"." >&2
+    done
+}
+
 # Non-destructive merge before launching any split-screen client:
 #   1. Propagate deletions of previously synced saves removed from normal Factorio
 #      (never deletes from ~/.factorio/saves/ itself).
@@ -85,8 +139,9 @@ record_synced_saves() {
 #   4. Hard-link (or copy) $COUCH_SAVES_DIR into each player's isolated saves/ folder so
 #      every player sees the same full save list in-game with 0 extra disk space.
 sync_saves_before_launch() {
-    local player_count="${1:-3}"
+    local player_count="${1:-2}"
     mkdir -p "$COUCH_SAVES_DIR" "$COUCH_STATE_DIR"
+    name_quit_saves
     local f base i
     local manifest="$COUCH_STATE_DIR/synced-saves.list"
 
@@ -101,9 +156,8 @@ sync_saves_before_launch() {
                 # Only remove if the split-screen copy was not modified after the last sync
                 if [[ -f "$COUCH_SAVES_DIR/$base" ]] && (( $(file_mtime "$COUCH_SAVES_DIR/$base") <= manifest_mtime )); then
                     rm -f "$COUCH_SAVES_DIR/$base"
-                    for (( i=1; i<=3; i++ )); do
-                        rm -f "$COUCH_PLAYERS_DIR/p${i}/data/saves/$base"
-                    done
+                    # p* and not just two: an old p3 folder must not bring the save back.
+                    rm -f "$COUCH_PLAYERS_DIR"/p*/data/saves/"$base"
                 fi
             fi
         done < "$manifest"
@@ -179,7 +233,7 @@ latest_save() {
 create_new_world() {
     local factorio_bin
     factorio_bin="$(find_factorio_bin)"
-    ensure_player_env 1 2
+    ensure_player_env 1
 
     local stamp
     stamp="$(date +%Y%m%d-%H%M%S)"
@@ -195,6 +249,7 @@ create_new_world() {
 # Resolve which save to host:
 # - "continue": newest save in $COUCH_SAVES_DIR or any player's saves/ folder, or a new world if none exists.
 # - "new": always create a fresh world.
+# - "rejoin <host> <signal_mtime>": the same for the save made when a controller came back.
 # - "handover <old_host> <signal_mtime>": the departing host's own handover save (see
 #   handover_save), else latest_save.
 resolve_save() {
@@ -207,11 +262,14 @@ resolve_save() {
         handover)
             handover_save "${2:-}" "${3:-0}" || latest_save || create_new_world
             ;;
+        rejoin)
+            handover_save "${2:-}" "${3:-0}" _autosave-couch-rejoin.zip || latest_save || create_new_world
+            ;;
         continue)
             latest_save || create_new_world
             ;;
         *)
-            echo "ERROR: Unknown save action: $action (expected: continue|new|handover)" >&2
+            echo "ERROR: Unknown save action: $action (expected: continue|new|handover|rejoin)" >&2
             return 1
             ;;
     esac
@@ -229,13 +287,13 @@ resolve_save() {
 handover_save() {
     local old_host="${1:-}"
     local signal_mtime="${2:-0}"
+    local name="${3:-_autosave-couch-handover.zip}"
     local max_age=120
-    local name="_autosave-couch-handover.zip"
     local candidates=()
     local f i
 
     [[ -n "$old_host" ]] && candidates+=("$COUCH_PLAYERS_DIR/p${old_host}/data/saves/$name")
-    for (( i=1; i<=3; i++ )); do
+    for i in 1 2; do
         [[ "$i" == "$old_host" ]] && continue
         candidates+=("$COUCH_PLAYERS_DIR/p${i}/data/saves/$name")
     done
@@ -263,6 +321,7 @@ sync_host_saves_to_canonical() {
     local host_saves="$COUCH_PLAYERS_DIR/p${host_idx}/data/saves"
     mkdir -p "$COUCH_SAVES_DIR"
     [[ -d "$host_saves" ]] || return 0
+    name_quit_saves
 
     local f base
     shopt -s nullglob

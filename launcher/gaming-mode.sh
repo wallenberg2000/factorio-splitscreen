@@ -6,20 +6,17 @@
 #   1. Pull latest release if online (3s timeout, silent offline fallback via update.sh).
 #   2. Sync bundled couch-coop mod and PartyDeck Factorio handler.
 #   3. Start PartyDeck in Gaming Mode (seamless borderless gamescope + KWin tiling);
-#      reopen its join screen when a controller is added mid-game.
+#      reopen the running world when a controller comes back mid-game.
 
 set -euo pipefail
 
 export COUCH_HOME="${COUCH_HOME:-$HOME/factorio-splitscreen}"
 CURRENT_DIR="$COUCH_HOME/current"
 
-# Optional --new flag: tell Player 1's wrapper to create a fresh world on this launch (one-shot).
+# Both games open on the main menu (#28). --new: straight into a fresh world instead.
 mkdir -p "$COUCH_HOME/state"
-if [[ "${1:-}" == "--new" ]]; then
-    printf 'new\n' > "$COUCH_HOME/state/next-action"
-else
-    rm -f "$COUCH_HOME/state/next-action"
-fi
+START_MODE="menu"
+[[ "${1:-}" == "--new" ]] && START_MODE="new"
 
 # 1. Auto-update (never blocks launch if offline or if GitHub fails)
 if [[ -x "$CURRENT_DIR/launcher/update.sh" ]]; then
@@ -44,7 +41,7 @@ mkdir -p "$COUCH_MODS_DIR" "$COUCH_SAVES_DIR" "$COUCH_STATE_DIR"
 
 # 1b. Merge regular Factorio saves and split-screen saves (newer-wins, non-destructive)
 #     and mirror into each player's isolated saves/ folder before any client starts.
-sync_saves_before_launch 3
+sync_saves_before_launch
 
 # 2. Sync companion mod so all players have the latest couch-coop
 if [[ -d "$ROOT_DIR/mod/couch-coop" ]]; then
@@ -80,8 +77,8 @@ with open(p, "w", encoding="utf-8") as f:
 PY
 fi
 
-# 4. Launch PartyDeck straight at the join screen for our handler (everyone presses A,
-#    then Start). partydeck --kwin starts a KWin session and returns at once, so we find
+# 4. Launch PartyDeck at the join screen for our handler; auto_join presses the buttons
+#    there, so nobody has to. partydeck --kwin starts a KWin session and returns at once, so we find
 #    that session and wait for it. session-watch.sh closes it when everyone has quit, or
 #    when a controller was added mid-game (then we open the join screen again).
 PARTYDECK_DIR="$COUCH_HOME/partydeck"
@@ -177,16 +174,89 @@ SHIM
 chmod +x "$SHIM_DIR/xdg-open"
 export PATH="$SHIM_DIR:$PATH"
 
-cd "$PARTYDECK_DIR"
-while true; do
-    rm -f "$COUCH_STATE_DIR/rejoin-requested"
-    apply_pd_settings
-    # A crashed or failed start can leave tmp/game-N mounted with old contents; clear them.
+games_started() { pgrep -f "factorio-splitscreen/players/p[0-9]/config.ini" >/dev/null 2>&1; }
+
+# Get past PartyDeck's join screen without the players doing anything (#24): the first two
+# controllers in seat order (see COUCH_SEAT_ORDER in common.sh) are added for them. Steam's
+# loading screen stays in front until the games are there. If this doesn't work, the join
+# screen is shown and works as before: everyone presses A, then Start.
+auto_join() {
+    local kwin_pid="$1" pads=() round i
+    if [[ -f "$COUCH_STATE_DIR/virtual-pads" ]]; then
+        read -ra pads < "$COUCH_STATE_DIR/virtual-pads" || true
+    else
+        mapfile -t pads < <(list_pads | head -n 2 | cut -d ' ' -f 1)
+    fi
+    if (( ${#pads[@]} == 2 )); then
+        sleep 3
+        for round in 1 2 3; do
+            env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 "$ROOT_DIR/launcher/autojoin.py" "${pads[0]}" "${pads[1]}" || break
+            for (( i=0; i<12; i++ )); do
+                kill -0 "$kwin_pid" 2>/dev/null || return 0
+                if games_started; then
+                    echo "[gaming-mode $(date +%T)] Both players joined by themselves (try $round)."
+                    tag_kwin_window
+                    return 0
+                fi
+                sleep 0.5
+            done
+        done
+        echo "[gaming-mode $(date +%T)] Could not join by itself; showing the join screen."
+    fi
+    touch "$COUCH_STATE_DIR/seats-manual"
+    tag_kwin_window
+}
+
+# A session that did not end by itself leaves tmp/game-N mounted with old contents. Each
+# mount is also a running program, so Steam would think Factorio is still open and refuse to
+# start it ("Game already running").
+unmount_games() {
+    local m
     for m in "${PD_SETTINGS%/*}"/tmp/game-*; do
         if [[ -d "$m" ]] && grep -qF " $m " /proc/mounts; then
             fusermount -u "$m" 2>/dev/null || fusermount -uz "$m" 2>/dev/null || true
         fi
     done
+}
+# One virtual controller per player that stays for the whole session (seats.py).
+SEATS_PID=""
+start_seats() {
+    local pads=() i
+    stop_seats
+    mapfile -t pads < <(list_pads | head -n 2)
+    (( ${#pads[@]} == 2 )) || return 0
+    echo "[gaming-mode $(date +%T)] Left: ${pads[0]}. Right: ${pads[1]}."
+    [[ -w /dev/uinput ]] || return 0
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 "$ROOT_DIR/launcher/seats.py" "$COUCH_HOME" "${pads[0]%% *}" "${pads[1]%% *}" &
+    SEATS_PID=$!
+    for (( i=0; i<120; i++ )); do
+        [[ -f "$COUCH_STATE_DIR/seats-active" ]] && return 0
+        kill -0 "$SEATS_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    echo "[gaming-mode $(date +%T)] No virtual controllers; players use their own directly."
+}
+stop_seats() {
+    [[ -n "$SEATS_PID" ]] && { kill "$SEATS_PID"; wait "$SEATS_PID"; } 2>/dev/null || true
+    SEATS_PID=""
+    rm -f "$COUCH_STATE_DIR"/{seats-active,virtual-pads,seats-manual}
+}
+
+trap 'stop_seats; unmount_games' EXIT
+trap 'exit 143' INT TERM
+
+cd "$PARTYDECK_DIR"
+crashes=0
+while true; do
+    # Leftovers of an earlier session. Done here and not by a player's wrapper: both start
+    # at the same time, so neither may clean up after the other has begun.
+    rm -rf "$COUCH_STATE_DIR/host-claim"
+    rm -f "$COUCH_STATE_DIR"/{rejoin-requested,games-started,host-player,host-port,alive-p*,seat-p*} \
+        "$COUCH_PLAYERS_DIR"/p*/data/script-output/couch-{handover,quit,rejoin,solo}-ready.txt
+    printf '%s\n' "$START_MODE" > "$COUCH_STATE_DIR/start-mode"
+    apply_pd_settings
+    start_seats >> "$LOG" 2>&1
+    unmount_games
     # Remove any Steam client a player window downloaded into its own home folder
     # (several GB each); the real Steam lives in ~/.local/share/Steam and is not touched.
     for s in "${PD_SETTINGS%/*}"/profiles/*/home/.local/share/Steam \
@@ -208,11 +278,29 @@ while true; do
         echo "[gaming-mode $(date +%T)] PartyDeck session not found; see $PARTYDECK_DIR/log.txt" >> "$LOG"
         exit 1
     fi
-    tag_kwin_window >> "$LOG" 2>&1 &
+    auto_join "$KWIN_PID" >> "$LOG" 2>&1 &
+    AUTO_JOIN_PID=$!
     "$ROOT_DIR/launcher/session-watch.sh" "$KWIN_PID" || true
-    while kill -0 "$KWIN_PID" 2>/dev/null; do sleep 1; done
+    while kill -0 "$KWIN_PID" 2>/dev/null; do sleep 0.3; done
+    kill "$AUTO_JOIN_PID" 2>/dev/null || true
     if [[ -f "$COUCH_STATE_DIR/rejoin-requested" ]]; then
-        echo "[gaming-mode $(date +%T)] Reopening the join screen for the new controller." >> "$LOG"
+        # "<host seat> <time of the save>"; empty when nobody had opened a world yet.
+        read -r REJOIN_HOST REJOIN_TIME < "$COUCH_STATE_DIR/rejoin-requested" || true
+        if [[ -n "${REJOIN_HOST:-}" ]]; then
+            START_MODE="rejoin $REJOIN_HOST ${REJOIN_TIME:-0}"
+        else
+            START_MODE="menu"
+        fi
+        echo "[gaming-mode $(date +%T)] A controller came back; opening split screen again ($START_MODE)." >> "$LOG"
+        sleep 1
+        continue
+    fi
+    # B (circle) on PartyDeck's still empty join screen crashes PartyDeck, and that is just
+    # what Steam's loading screen offers as "Abort game". No game was started, so try again.
+    if [[ ! -f "$COUCH_STATE_DIR/games-started" ]] && (( crashes < 2 )) \
+        && tail -n 5 log.txt 2>/dev/null | grep -q "panicked at"; then
+        crashes=$(( crashes + 1 ))
+        echo "[gaming-mode $(date +%T)] PartyDeck crashed before the games started; trying again ($crashes)." >> "$LOG"
         sleep 1
         continue
     fi

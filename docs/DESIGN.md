@@ -3,6 +3,10 @@
 Goal: two or three people play one Factorio world on one Steam Deck docked to a TV, each with their own controller,
 character, inventory and part of the screen. It starts from Gaming Mode with one shortcut and needs no keyboard.
 
+> **Decided 2026-12-21, overrides the text below:** exactly two players (#29), and both start on the main menu, where
+> whoever picks a world hosts it (#28). Leaving no longer restarts anything (#25, #26): both
+> games keep running, and the one who stays gets the whole screen. The host handover below is only the fallback. The parts about three players and "player 1 hosts" are kept as research.
+
 **Recommendation (2026-12-18):** one Factorio client per player, tiled by PartyDeck, and **player 1's client hosts
 the game** (`--host`). No separate headless server unless testing shows we need it. When player 1 wants to stop,
 a **host handover** saves the world and lets player 2 take over as host, so the others keep playing. Split screen is

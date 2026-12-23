@@ -73,7 +73,7 @@ script.on_event(defines.events.on_tick, function(event)
     assert(mm and mm.valid and mm.type == "minimap", "couch_coop_minimap missing or wrong type")
     assert(mm.location.y == 0, "minimap should sit at top edge (y=0)")
     local edge = remote.call("couch_coop", "minimap_edge", 1)
-    assert(edge == "top-right" or edge == "top-left" or edge == "top-center", "unexpected minimap_edge: " .. tostring(edge))
+    assert(edge == "top-right", "a player alone gets the minimap top-right, not " .. tostring(edge))
     if p1.character and p1.character.valid then
       assert(mm.entity == p1.character, "minimap should follow player character")
     end
@@ -90,21 +90,31 @@ script.on_event(defines.events.on_tick, function(event)
     assert(div and div.valid, "divider sprite failed to create")
     div.destroy()
 
+    -- Save & Quit: the built-in minimap must be on in that save, because it is also opened
+    -- in normal Factorio without this mod (#23). A second press does nothing for 5 s.
+    storage.quit_tick = event.tick
+    p1.game_view_settings.show_minimap = false
+    assert(remote.call("couch_coop", "trigger_quit", 1) == true, "trigger_quit refused")
+    assert(p1.game_view_settings.show_minimap == true, "built-in minimap still hidden in the quit save")
+    assert(remote.call("couch_coop", "trigger_quit", 1) == false, "second press saved again")
+    assert(remote.call("couch_coop", "trigger_handover", 1) == false, "Leave right after Quit saved again")
+
     helpers.write_file("couch-gui-test-pass.txt", "GUI_PASS\n", false)
     log("COUCH_TEST: GUI_PASS")
   end
 
   -- Headless handover & quit signal checks (Stage 1)
+  if not game.is_multiplayer() then return end
   if step == 0 and event.tick >= 10 then
     step = 1
     assert(remote.interfaces["couch_coop"], "couch_coop remote interface missing")
     assert(remote.call("couch_coop", "trigger_handover", 2) == true, "trigger_handover failed")
     log("COUCH_TEST: handover triggered at tick " .. event.tick)
-  elseif step == 1 and event.tick >= 20 then
+  elseif step == 1 and event.tick >= 20 and remote.call("couch_coop", "trigger_quit", 1) then
     step = 2
-    assert(remote.call("couch_coop", "trigger_quit", 1) == true, "trigger_quit failed")
+    assert(event.tick >= 310, "quit was not held back after handover: tick " .. event.tick)
     log("COUCH_TEST: quit triggered at tick " .. event.tick)
-  elseif step == 2 and event.tick >= 30 then
+  elseif step == 2 and event.tick >= 330 then
     step = 3
     helpers.write_file("couch-test-pass.txt", "PASS\n", false)
     log("COUCH_TEST: ALL_PASS")
@@ -217,6 +227,12 @@ if [[ "${SKIP_GUI_TEST:-0}" != "1" ]] && [[ -n "${DISPLAY:-}" || -n "${WAYLAND_D
     kill "$GUI_PID" 2>/dev/null || true
     wait "$GUI_PID" 2>/dev/null || true
 
+    if [[ -f "$TEST_ROOT/data/script-output/couch-solo-ready.txt" ]]; then
+        echo "  [OK] a world opened in single player is announced to the launcher (#28)"
+    else
+        echo "  [FAIL] couch-solo-ready.txt missing" >&2
+        fail=1
+    fi
     if [[ -f "$GUI_PASS_FILE" ]]; then
         echo "  [OK] couch-gui-test-pass.txt (GUI bar, starter-item dedup, teleport, camera)"
     else
