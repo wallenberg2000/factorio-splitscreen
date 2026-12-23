@@ -73,14 +73,15 @@ virtual controllers and reads the real ones.
      `~/factorio-splitscreen/settings.env`.
 3. **Either player loads or starts a world.** That game reopens for both, and the other player joins by itself. Go
    back to the main menu to pick another one.
-4. **A controller lost its connection?** Turn it back on. The game saves, both windows close, and split screen opens
-   again in the same world.
+4. **A controller went off, or someone takes a break?** After 10 seconds the other player gets the whole screen. Their
+   game keeps running and their character cannot be hurt. Turn the controller back on and both halves are back within
+   about a second, without loading.
 5. **Playing together (`couch-coop` mod):**
    - A new player spawns right next to the other one with starter items.
    - Use the compact top-left Co-op bar:
      - **Jump:** Teleport next to another player if you get separated.
      - **Cam:** Toggle a small read-only camera window following another player.
-     - **Leave:** Saves the world and closes your half; the other player keeps playing.
+     - **Leave:** The other player gets the whole screen. Press **A** or **Start** to come back.
      - **Save & Quit:** Saves the world as `<world> (split screen)` and closes both (recommended instead of force-closing, since `--host` does not auto-save on window close; regular autosaves also run every 5 minutes).
 6. **Continuing next time:** Start Factorio again with 2 controllers on and load `<world> (split screen)`.
    When everyone has quit, Steam goes back to the library by itself.

@@ -3,7 +3,7 @@
 --   1. Spawn a new player next to the one already in the world.
 --   2. Shared start: top up missing starter items without duplicating Freeplay's created_items.
 --   3. Compact controller-friendly HUD bar: Jump to teammate, optional small camera
---      (following target.character via cam.entity), Leave (host handover or non-host exit),
+--      (following target.character via cam.entity), Leave (the launcher gives the other player the whole screen; host handover as fallback),
 --      and Save & Quit.
 --   4. Tell the launcher when a world was opened from the main menu (#28), and race-free handover / quit save signaling via blocking game.auto_save() +
 --      next-tick helpers.write_file() carrying the leaving player_index.
