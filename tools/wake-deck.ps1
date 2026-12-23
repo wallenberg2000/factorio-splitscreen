@@ -1,6 +1,7 @@
 # Wakes the sleeping Steam Deck over the home network (#30).
 #   wake-deck.ps1          send the wake signal and wait until the Deck answers
-#   wake-deck.ps1 -Setup   switch it on (asks for the Deck's password), then test it once
+#   wake-deck.ps1 -Setup   switch it on (asks for the password of the Deck), then test it once
+# It only wakes a Deck that went to sleep on its dock or charger, to save battery.
 # The Wi-Fi address is in tools/deck.local (git-ignored: this repo is mirrored to a public one).
 param([switch]$Setup)
 $deck = 'deck@steamdeck'
@@ -56,5 +57,5 @@ if ($Setup) {
     exit 1
 }
 if (Wait-Awake 60) { exit 0 }
-Write-Host 'No answer. It only works from sleep on the home Wi-Fi, not when the Deck is switched off.'
+Write-Host 'No answer. It only works from sleep on the home Wi-Fi with power connected, not when the Deck is switched off.'
 exit 1

@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# Runs on the Deck as root (tools/wake-deck.ps1 -Setup does that): let the current Wi-Fi network
-# wake the Deck from sleep (#30). NetworkManager keeps the setting across SteamOS updates.
-# Undo: sudo nmcli connection modify "<network>" 802-11-wireless.wake-on-wlan default
+# Runs on the Deck as root (tools/wake-deck.ps1 -Setup does that): let the home Wi-Fi wake the
+# Deck from sleep (#30), but only when it goes to sleep on the charger or dock, to save battery.
+# SteamOS keeps /etc/systemd/system/*.service and *.wants across its updates.
+# Undo: sudo systemctl disable --now deck-wake.service
 set -euo pipefail
-LOG=/home/deck/deck-wake.log
+UNIT=/etc/systemd/system/deck-wake.service
 
-if [ "${1:-}" = "--test" ]; then
-  # Started in the background, because reconnecting the Wi-Fi ends the SSH connection.
-  exec >"$LOG" 2>&1
-  nmcli connection up "$2"
-  sleep 12
-  iw phy phy0 wowlan show
-  rtcwake -m no -s 240   # wakes by itself after 4 minutes if the signal does not work
-  date '+asleep %T'
-  systemctl suspend
-  exit
-fi
+on_power() { grep -qx 1 /sys/class/power_supply/ACAD/online; }
 
-con="$(nmcli -t -f NAME,TYPE connection show --active | sed -n 's/:802-11-wireless$//p' | head -n 1)"
-[ -n "$con" ] || { echo "The Deck is not on Wi-Fi."; exit 1; }
-nmcli connection modify "$con" 802-11-wireless.wake-on-wlan magic
-echo "Wake-up over Wi-Fi is on for this network. The Deck now goes to sleep for the test."
-systemd-run --quiet --collect --on-active=3 bash "$(readlink -f "$0")" --test "$con"
+on_power || { echo "Put the Deck on its dock or charger first, then run this again."; exit 1; }
+iw phy phy0 info | grep -q "wake up on magic packet" || { echo "This Wi-Fi chip cannot do it."; exit 1; }
+
+cat > "$UNIT" <<'UNITEND'
+[Unit]
+Description=Wake over Wi-Fi from sleep, only when on power
+Before=sleep.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if grep -qx 1 /sys/class/power_supply/ACAD/online; then iw phy phy0 wowlan enable magic-packet; else iw phy phy0 wowlan disable; fi; iw phy phy0 wowlan show'
+
+[Install]
+WantedBy=sleep.target
+UNITEND
+systemctl daemon-reload
+systemctl enable --quiet deck-wake.service
+
+echo "Wake-up over Wi-Fi is on. The Deck now goes to sleep for the test."
+# It wakes by itself after 4 minutes if the signal does not work.
+systemd-run --quiet --collect --on-active=10 /bin/sh -c 'rtcwake -m no -s 240 && systemctl suspend'
